@@ -14,7 +14,7 @@ type ContactApiResponse =
   | { ok: true; id: string; message: string }
   | { ok: false; error: string; fieldErrors?: FieldErrors };
 
-export function ContactForm() {
+export function ContactForm({ operatorName = "ScopeDesk" }: { operatorName?: string }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [subject, setSubject] = useState("");
@@ -84,7 +84,7 @@ export function ContactForm() {
           <div className="space-y-2">
             <p className="font-semibold">Message sent</p>
             <p className="text-xs leading-relaxed text-emerald-900">
-              Thanks for contacting [COMPANY NAME]. Your inquiry has been logged and our team will
+              Thanks for contacting {operatorName}. Your inquiry has been logged and our team will
               get back to you as soon as possible.
             </p>
             <Button

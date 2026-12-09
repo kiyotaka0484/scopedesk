@@ -69,6 +69,15 @@ export function formatUtcTimestamp(value: string | null | undefined) {
   return `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
 
+/**
+ * Formats a count + noun with guaranteed spacing and proper singular/plural form.
+ * Example: `pluralize(1, "milestone")` → `"1 milestone"`, `pluralize(3, "milestone")` → `"3 milestones"`.
+ */
+export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
+  const safe = Number.isFinite(count) ? count : 0;
+  return `${safe} ${Math.abs(safe) === 1 ? singular : plural}`;
+}
+
 export function initials(name: string | null | undefined) {
   if (!name) return "?";
   return name

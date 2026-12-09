@@ -4,6 +4,7 @@ import { Suspense } from "react";
 
 import { Logo } from "@/components/brand/logo";
 import { isSupabaseConfigured } from "@/lib/env";
+import { getSiteConfig } from "@/lib/site-config";
 import { getCurrentUser } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
 
@@ -59,6 +60,8 @@ export function SiteFooter({
   maxWidthClass?: string;
   className?: string;
 }) {
+  const site = getSiteConfig();
+
   return (
     <footer className={cn("border-t border-zinc-200/80 bg-white py-8", className)}>
       <div
@@ -77,7 +80,7 @@ export function SiteFooter({
             <Suspense fallback="2026">
               <CopyrightYear />
             </Suspense>{" "}
-            ScopeDesk. All rights reserved.
+            {site.copyrightHolder}. All rights reserved.
           </span>
         </div>
 

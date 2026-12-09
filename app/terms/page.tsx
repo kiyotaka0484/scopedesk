@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { PublicPageShell } from "@/components/layout/public-page-shell";
+import { getSiteConfig } from "@/lib/site-config";
 
 export const metadata: Metadata = {
   title: "Terms of Service",
@@ -10,6 +11,8 @@ export const metadata: Metadata = {
 };
 
 export default function TermsPage() {
+  const site = getSiteConfig();
+
   return (
     <PublicPageShell>
       <article className="space-y-8 text-sm leading-relaxed text-zinc-700">
@@ -17,20 +20,22 @@ export default function TermsPage() {
           <p className="text-xs font-semibold tracking-wider text-primary uppercase">Legal</p>
           <h1 className="text-3xl font-semibold tracking-tight text-zinc-950">Terms of Service</h1>
           <p className="text-xs text-zinc-500">
-            Effective date: [DATE] · Operator: [COMPANY NAME] · Jurisdiction: [JURISDICTION]
+            Last updated: {site.legalLastUpdated}
+            {site.companyName ? ` · Operator: ${site.companyName}` : ""}
+            {site.jurisdiction ? ` · Jurisdiction: ${site.jurisdiction}` : ""}
           </p>
         </header>
 
         <section className="space-y-3">
           <h2 className="text-lg font-semibold text-zinc-950">1. Acceptance of terms</h2>
           <p>
-            By creating an account or using ScopeDesk (operated by{" "}
-            <strong>[COMPANY NAME]</strong>), you agree to these Terms of Service and our{" "}
+            By creating an account or using {site.productName} (operated by{" "}
+            <strong>{site.operatorLabel}</strong>), you agree to these Terms of Service and our{" "}
             <Link href="/privacy" className="font-medium text-primary underline underline-offset-2">
               Privacy Policy
             </Link>
-            . If you use ScopeDesk on behalf of an agency or company, you represent that you have
-            authority to bind that organization.
+            . If you use {site.productName} on behalf of an agency or company, you represent that
+            you have authority to accept these terms on behalf of that organization.
           </p>
         </section>
 
@@ -38,9 +43,9 @@ export default function TermsPage() {
           <h2 className="text-lg font-semibold text-zinc-950">2. Your workspace &amp; content</h2>
           <p>
             You retain ownership of all proposals, scope items, pricing, and client records you
-            create in ScopeDesk. You are responsible for the accuracy of your proposals, maintaining
-            the confidentiality of your login credentials, and ensuring you have permission to share
-            proposal links or enter client contact details.
+            create in {site.productName}. You are responsible for the accuracy of your proposals,
+            maintaining the confidentiality of your login credentials, and ensuring you have
+            permission to share proposal links or enter client contact details.
           </p>
         </section>
 
@@ -49,14 +54,15 @@ export default function TermsPage() {
             3. Electronic-signature &amp; scope-lock disclaimer
           </h2>
           <p>
-            ScopeDesk provides technical workflow tools to present project scopes, lock approved
-            proposal terms in our application database, and generate a timestamped SHA-256 audit
-            trail and printable Signature Certificate. <strong>[COMPANY NAME]</strong> is a software
-            provider, not a law firm, and does not provide legal advice or guarantee that any
-            electronic sign-off meets the statutory, evidentiary, or contract-formation requirements
-            of a specific jurisdiction, industry, or transaction type. You and your clients are solely
-            responsible for deciding whether a ScopeDesk approval record is appropriate for your
-            engagement and for obtaining independent legal review where required.
+            {site.productName} provides technical workflow tools to present project scopes, lock
+            approved proposal terms in our application database, and generate a timestamped SHA-256
+            audit trail and printable Signature Certificate.{" "}
+            <strong>{site.operatorLabel}</strong> is a software provider, not a law firm, and does
+            not provide legal advice or guarantee that any electronic sign-off meets the statutory,
+            evidentiary, or contract-formation requirements of a specific jurisdiction, industry, or
+            transaction type. You and your clients are solely responsible for deciding whether a{" "}
+            {site.productName} approval record is appropriate for your engagement and for obtaining
+            independent legal advice where required.
           </p>
         </section>
 
@@ -84,10 +90,10 @@ export default function TermsPage() {
         <section className="space-y-3">
           <h2 className="text-lg font-semibold text-zinc-950">5. Acceptable use</h2>
           <p>
-            You agree not to misuse ScopeDesk, attempt to bypass plan limits or rate limits, forge
-            client signatures, upload unlawful or malicious content, or interfere with other
-            customers&apos; workspaces. Temporary demo sandboxes reset automatically after 24 hours
-            and must not be used to store real production agreements.
+            You agree not to misuse {site.productName}, attempt to bypass plan limits or rate
+            limits, forge client signatures, upload unlawful or malicious content, or interfere with
+            other customers&apos; workspaces. Temporary demo sandboxes reset automatically after 24
+            hours and must not be used to store real production agreements.
           </p>
         </section>
 
@@ -96,11 +102,11 @@ export default function TermsPage() {
             6. Availability, warranties &amp; liability
           </h2>
           <p>
-            ScopeDesk is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo; without
-            warranties of any kind, express or implied. To the maximum extent permitted by law in{" "}
-            <strong>[JURISDICTION]</strong>, <strong>[COMPANY NAME]</strong> is not liable for
-            indirect, incidental, special, or consequential damages, or for disputes between an
-            agency and its clients arising from underlying project contracts.
+            {site.productName} is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo;
+            without warranties of any kind, express or implied. To the maximum extent permitted by
+            law in <strong>{site.jurisdictionLabel}</strong>, <strong>{site.operatorLabel}</strong>{" "}
+            is not liable for indirect, incidental, special, or consequential damages, or for
+            disputes between an agency and its clients arising from underlying project engagements.
           </p>
         </section>
 
@@ -109,10 +115,30 @@ export default function TermsPage() {
             7. Termination &amp; governing law
           </h2>
           <p>
-            You may stop using ScopeDesk and request account deletion at any time by contacting{" "}
-            <strong className="text-zinc-900">[SUPPORT EMAIL]</strong>. We may suspend or terminate
-            accounts that violate these terms. These terms are governed by the laws of{" "}
-            <strong>[JURISDICTION]</strong>.
+            You may stop using {site.productName} and request account deletion at any time{" "}
+            {site.supportEmail ? (
+              <>
+                by contacting{" "}
+                <a
+                  href={`mailto:${site.supportEmail}`}
+                  className="font-medium text-primary underline underline-offset-2"
+                >
+                  {site.supportEmail}
+                </a>
+              </>
+            ) : (
+              <>
+                via our{" "}
+                <Link
+                  href="/contact"
+                  className="font-medium text-primary underline underline-offset-2"
+                >
+                  contact page
+                </Link>
+              </>
+            )}
+            . We may suspend or terminate accounts that violate these terms. These terms are
+            governed by the laws of <strong>{site.jurisdictionLabel}</strong>.
           </p>
         </section>
       </article>

@@ -8,7 +8,10 @@ import { toast } from "sonner";
 import { updateMilestoneStatusAction } from "@/app/dashboard/actions";
 import { MilestoneStatusBadge } from "@/components/project/status-badge";
 import { Button } from "@/components/ui/button";
-import { UNSIGNED_MILESTONE_PAID_REASON } from "@/lib/project-rules";
+import {
+  COMPLETED_PROJECT_READONLY_REASON,
+  UNSIGNED_MILESTONE_PAID_REASON,
+} from "@/lib/project-rules";
 import type { MilestoneStatus } from "@/types/database";
 
 export function MilestoneStatusControl({
@@ -18,6 +21,7 @@ export function MilestoneStatusControl({
   canEdit,
   canMarkPaid = true,
   markPaidDisabledReason = UNSIGNED_MILESTONE_PAID_REASON,
+  readOnlyReason = COMPLETED_PROJECT_READONLY_REASON,
 }: {
   milestoneId: string;
   projectId: string;
@@ -25,6 +29,7 @@ export function MilestoneStatusControl({
   canEdit: boolean;
   canMarkPaid?: boolean;
   markPaidDisabledReason?: string;
+  readOnlyReason?: string;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -34,7 +39,7 @@ export function MilestoneStatusControl({
   );
 
   function setStatus(nextStatus: MilestoneStatus) {
-    if (nextStatus === "paid" && !canMarkPaid) {
+    if ((nextStatus === "paid" || nextStatus === "in_progress") && !canMarkPaid) {
       toast.error(markPaidDisabledReason);
       return;
     }
@@ -57,7 +62,11 @@ export function MilestoneStatusControl({
   }
 
   if (!canEdit) {
-    return <MilestoneStatusBadge status={optimisticStatus} />;
+    return (
+      <span title={readOnlyReason} className="inline-flex">
+        <MilestoneStatusBadge status={optimisticStatus} />
+      </span>
+    );
   }
 
   return (
@@ -71,7 +80,9 @@ export function MilestoneStatusControl({
         className="h-7 rounded-md border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
       >
         <option value="pending">Pending</option>
-        <option value="in_progress">In progress</option>
+        <option value="in_progress" disabled={!canMarkPaid}>
+          {canMarkPaid ? "In progress" : "In progress (sign proposal first)"}
+        </option>
         <option value="paid" disabled={!canMarkPaid}>
           {canMarkPaid ? "Paid" : "Paid (sign proposal first)"}
         </option>

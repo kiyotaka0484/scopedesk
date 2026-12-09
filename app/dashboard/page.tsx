@@ -18,7 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { isSupabaseConfigured } from "@/lib/env";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, pluralize } from "@/lib/format";
 import {
   FREE_MAX_ACTIVE_PROJECTS,
   canCreateActiveProject,
@@ -183,8 +183,7 @@ async function DashboardContent() {
               {formatCurrency(pendingChangeOrdersValue, defaultCurrency, { compact: true })}
             </p>
             <p className="tabular mt-0.5 text-xs text-zinc-500">
-              {pendingChangeOrderList.length}{" "}
-              {pendingChangeOrderList.length === 1 ? "order" : "orders"} awaiting action
+              {pluralize(pendingChangeOrderList.length, "order")} awaiting action
             </p>
           </CardContent>
         </Card>

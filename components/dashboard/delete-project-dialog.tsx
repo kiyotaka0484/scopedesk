@@ -1,8 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
-import { Loader2, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { deleteProjectAction } from "@/app/dashboard/actions";
@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { markProjectDeleting, unmarkProjectDeleting } from "@/lib/optimistic-deletes";
 
 export function DeleteProjectDialog({
   projectId,
@@ -37,26 +38,37 @@ export function DeleteProjectDialog({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [isPending, startTransition] = useTransition();
 
   function handleDelete() {
-    if (!redirectToDashboard) {
-      setOpen(false);
+    // Optimistically remove the card & navigate away immediately so deletion
+    // feels instantaneous, then perform the server delete in the background
+    // with rollback + error toast on failure.
+    setOpen(false);
+    markProjectDeleting(projectId);
+    onOptimisticDelete?.();
+
+    if (redirectToDashboard) {
+      router.replace("/dashboard");
     }
-    startTransition(async () => {
-      if (!redirectToDashboard) {
-        onOptimisticDelete?.();
-      }
-      const res = await deleteProjectAction(projectId, { redirectToDashboard });
-      if (!res.ok) {
-        toast.error(res.error ?? "Could not delete proposal.");
-        return;
-      }
-      setOpen(false);
-      toast.success(`Deleted "${projectTitle}".`);
-      router.refresh();
-      onDeleted?.();
-    });
+
+    void deleteProjectAction(projectId)
+      .then((res) => {
+        if (!res.ok) {
+          unmarkProjectDeleting(projectId);
+          toast.error(res.error ?? `Could not delete "${projectTitle}".`);
+          router.refresh();
+          return;
+        }
+
+        toast.success(`Deleted "${projectTitle}".`);
+        router.refresh();
+        onDeleted?.();
+      })
+      .catch(() => {
+        unmarkProjectDeleting(projectId);
+        toast.error(`Network error while deleting "${projectTitle}".`);
+        router.refresh();
+      });
   }
 
   return (
@@ -67,7 +79,6 @@ export function DeleteProjectDialog({
         size={size}
         aria-label={`Delete ${projectTitle}`}
         title="Delete proposal"
-        disabled={isPending}
         onClick={() => setOpen(true)}
         className={
           variant === "ghost"
@@ -75,8 +86,8 @@ export function DeleteProjectDialog({
             : undefined
         }
       >
-        {isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
-        {showLabel && <span>{isPending ? "Deleting…" : "Delete"}</span>}
+        <Trash2 className="size-3.5" />
+        {showLabel && <span>Delete</span>}
       </Button>
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -92,28 +103,11 @@ export function DeleteProjectDialog({
           </DialogHeader>
 
           <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={isPending}
-              onClick={() => setOpen(false)}
-            >
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={isPending}
-              onClick={handleDelete}
-            >
-              {isPending ? (
-                <>
-                  <Loader2 className="size-3.5 animate-spin" />
-                  Deleting...
-                </>
-              ) : (
-                "Delete permanently"
-              )}
+            <Button type="button" variant="destructive" onClick={handleDelete}>
+              Delete permanently
             </Button>
           </DialogFooter>
         </DialogContent>

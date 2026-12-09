@@ -103,7 +103,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
       </header>
 
-      <FocusRefresher />
+      <Suspense fallback={null}>
+        <FocusRefresher />
+      </Suspense>
 
       <Suspense fallback={null}>
         <DemoSandboxBannerSlot />

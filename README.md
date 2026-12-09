@@ -36,7 +36,7 @@ Follow this checklist to go from zip/clone to a live running SaaS locally:
 
 - **Proposal Builder & Scope-Creep Shield (`/dashboard/projects/new`, `/dashboard/projects/[id]`)**
   - Dynamic builders for **In-Scope Deliverables**, **Explicit Exclusions (Out-of-Scope Shield)**, and **Payment Milestones** with auto-calculated contract totals.
-  - PostgreSQL triggers (`guard_project_integrity`, `guard_locked_scope`) enforce scope freeze at the database layer after client sign-off.
+  - PostgreSQL triggers (`guard_project_integrity`, `guard_locked_scope_items`, `guard_locked_milestones`) enforce scope freeze at the database layer after client sign-off while still allowing deliverable completion and milestone payment status updates.
 - **AI Scope Drafter (`/api/ai/draft-scope`)**
   - Paste any messy client email or Slack brief to generate structured deliverables, out-of-scope exclusions, and milestones via **Google Gemini** (`AI_PROVIDER=GEMINI`) or **OpenAI** (`AI_PROVIDER=OPENAI`).
   - Automatically falls back to the deterministic smart template engine (`lib/ai/fallback-drafter.ts`) when `AI_API_KEY` is omitted.
@@ -78,6 +78,9 @@ Place screenshots in [`docs/screenshots/`](docs/screenshots/README.md) (`1440x90
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | **Yes** | Supabase public/anon key | Production server fails fast on startup; login, signup, and `/p/[slug]` fail |
 | `SUPABASE_SERVICE_ROLE_KEY` | **Yes** (server) | Privileged key for client signatures, audit log, webhooks, and demo sandboxes | `/api/portal/[slug]/approve`, change-order portal routes, demo login, and Stripe webhook return `503` |
 | `NEXT_PUBLIC_APP_URL` | **Yes** (prod) | Canonical base URL for auth redirects, emails, `robots.txt`, and `sitemap.xml` | Defaults to `VERCEL_URL` or `http://localhost:3000`; email links and auth redirects may point to localhost |
+| `NEXT_PUBLIC_COMPANY_NAME` | Recommended | Legal operator / company name shown on `/privacy`, `/terms`, `/contact`, footer, and emails | Renders a neutral fallback (`ScopeDesk` / `"the operator of this site"`) — never bracket placeholders |
+| `NEXT_PUBLIC_SUPPORT_EMAIL` | Recommended | Public support & legal contact address shown on `/privacy`, `/terms`, and `/contact` | Direct email link is omitted and users are directed to the `/contact` form |
+| `NEXT_PUBLIC_LEGAL_JURISDICTION` | Recommended | Governing jurisdiction rendered in `/terms` | Renders neutral `"applicable local law"` wording instead of placeholders |
 | `AUDIT_SALT` | Recommended | Server salt for SHA-256 hashing client IPs in `audit_events` | Falls back to a slice of `SUPABASE_SERVICE_ROLE_KEY` or dev salt |
 | `CRON_SECRET` | Prod Cron | Bearer secret authenticating `/api/cron/cleanup-demo` | Cleanup endpoint returns `503`; expired demo accounts are not purged automatically |
 | `ENABLE_DEMO_LOGIN` | Optional | Set `false` to hide the One-Click Demo button | Defaults to `true` (demo enabled) |
@@ -155,8 +158,8 @@ npm run build        # Production Next.js build
    - Adjust `FREE_MAX_ACTIVE_PROJECTS`, `FREE_MAX_CHANGE_ORDERS_PER_PROJECT`, `PRO_MONTHLY_PRICE_USD`, and `PRO_ANNUAL_MONTHLY_PRICE_USD` in [`lib/plans.ts`](lib/plans.ts), plus copy in [`components/landing/pricing-section.tsx`](components/landing/pricing-section.tsx) and [`components/billing/billing-panel.tsx`](components/billing/billing-panel.tsx).
 5. **Email Sender & Demo Mode**:
    - Configure `RESEND_API_KEY`, `EMAIL_FROM`, and `CONTACT_EMAIL` for your custom domain, and set `ENABLE_DEMO_LOGIN=false` if you want signup-only onboarding in production.
-6. **Legal Pages (`/privacy`, `/terms`, `/contact`) — Template Review Required**:
-   - The included `/privacy`, `/terms`, and `/contact` pages are plain-language **templates** containing bracketed placeholders (`[COMPANY NAME]`, `[SUPPORT EMAIL]`, `[JURISDICTION]`, `[DATE]`). Before launching to real customers, replace every placeholder with your business details and **have a qualified lawyer review them** for your jurisdiction and business model.
+6. **Legal Pages (`/privacy`, `/terms`, `/contact`) — Configure Env Vars & Lawyer Review Required**:
+   - The included `/privacy`, `/terms`, and `/contact` pages are plain-language **templates** driven by [`lib/site-config.ts`](lib/site-config.ts) (`NEXT_PUBLIC_COMPANY_NAME`, `NEXT_PUBLIC_SUPPORT_EMAIL`, `NEXT_PUBLIC_LEGAL_JURISDICTION`, and the `LEGAL_LAST_UPDATED` constant). If any variable is unset, the pages render clean neutral fallbacks instead of raw bracket placeholders. Before launching to real customers, **buyers must set these environment variables** (and update `LEGAL_LAST_UPDATED` after edits) and **have a qualified lawyer review the legal text** for your jurisdiction and business model.
 
 ---
 

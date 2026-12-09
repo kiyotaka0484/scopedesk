@@ -4,6 +4,7 @@ import { Mail, MessageSquare, ShieldCheck } from "lucide-react";
 import { ContactForm } from "@/components/contact/contact-form";
 import { PublicPageShell } from "@/components/layout/public-page-shell";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { getSiteConfig } from "@/lib/site-config";
 
 export const metadata: Metadata = {
   title: "Contact",
@@ -12,6 +13,8 @@ export const metadata: Metadata = {
 };
 
 export default function ContactPage() {
+  const site = getSiteConfig();
+
   return (
     <PublicPageShell>
       <div className="space-y-8">
@@ -20,20 +23,39 @@ export default function ContactPage() {
           <h1 className="text-3xl font-semibold tracking-tight text-zinc-950">Contact Us</h1>
           <p className="max-w-2xl text-sm leading-relaxed text-zinc-600">
             Questions about proposals, billing, or data-deletion requests? Send a note using the
-            form below or email <strong className="text-zinc-900">[SUPPORT EMAIL]</strong> directly.
+            form below
+            {site.supportEmail ? (
+              <>
+                {" "}
+                or email{" "}
+                <a
+                  href={`mailto:${site.supportEmail}`}
+                  className="font-medium text-primary underline underline-offset-2"
+                >
+                  {site.supportEmail}
+                </a>{" "}
+                directly
+              </>
+            ) : null}
+            .
           </p>
         </header>
 
         <div className="grid gap-4 sm:grid-cols-3">
           <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 text-xs">
             <Mail className="size-4 text-primary" />
-            <p className="mt-2 font-semibold text-zinc-950">Direct email</p>
-            <p className="mt-0.5 text-zinc-600">[SUPPORT EMAIL]</p>
+            <p className="mt-2 font-semibold text-zinc-950">Direct support</p>
+            <p className="mt-0.5 text-zinc-600">
+              {site.supportEmail ?? "Use the support form below"}
+            </p>
           </div>
           <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 text-xs">
             <MessageSquare className="size-4 text-primary" />
             <p className="mt-2 font-semibold text-zinc-950">Operator</p>
-            <p className="mt-0.5 text-zinc-600">[COMPANY NAME] · [JURISDICTION]</p>
+            <p className="mt-0.5 text-zinc-600">
+              {site.companyName ?? site.productName}
+              {site.jurisdiction ? ` · ${site.jurisdiction}` : ""}
+            </p>
           </div>
           <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 text-xs">
             <ShieldCheck className="size-4 text-primary" />
@@ -50,7 +72,7 @@ export default function ContactPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-5">
-            <ContactForm />
+            <ContactForm operatorName={site.companyName ?? site.productName} />
           </CardContent>
         </Card>
       </div>

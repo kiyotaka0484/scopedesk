@@ -20,9 +20,10 @@ import { isSupabaseConfigured } from "@/lib/env";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { canCreateActiveProject } from "@/lib/plans";
 import {
+  canCreateProjectChangeOrder,
   canSetMilestoneStatus,
   canToggleDeliverable,
-  UNSIGNED_DELIVERABLE_REASON,
+  COMPLETED_PROJECT_READONLY_REASON,
   UNSIGNED_MILESTONE_PAID_REASON,
 } from "@/lib/project-rules";
 import {
@@ -94,9 +95,11 @@ async function ProjectDetail({ params }: { params: Promise<{ id: string }> }) {
   const extraDays = approvedExtraDays(changeOrders);
   const progress = deliverableProgress(project.scope_items);
   const isLocked = project.locked_at !== null;
+  const isCompleted = project.status === "completed";
   const isApprovedActive = project.status === "approved";
-  const canCompleteDeliverables = canToggleDeliverable(project.status).ok;
-  const canMarkMilestonePaid = canSetMilestoneStatus(project.status, "paid").ok;
+  const deliverableGate = canToggleDeliverable(project.status);
+  const milestonePaidGate = canSetMilestoneStatus(project.status, "paid");
+  const changeOrderGate = canCreateProjectChangeOrder(project.status);
 
   const trackingSections = (
     <div className="space-y-6">
@@ -114,9 +117,9 @@ async function ProjectDetail({ params }: { params: Promise<{ id: string }> }) {
               </span>
             </div>
             <CardDescription>
-              {canCompleteDeliverables
+              {deliverableGate.ok
                 ? "Toggle items as you deliver them; clients see live progress in their portal."
-                : UNSIGNED_DELIVERABLE_REASON}
+                : deliverableGate.error}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-2.5 pt-4">
@@ -131,8 +134,8 @@ async function ProjectDetail({ params }: { params: Promise<{ id: string }> }) {
                   title={item.title}
                   description={item.description}
                   isCompleted={item.is_completed}
-                  disabled={!canCompleteDeliverables}
-                  disabledReason={UNSIGNED_DELIVERABLE_REASON}
+                  disabled={!deliverableGate.ok}
+                  disabledReason={deliverableGate.ok ? undefined : deliverableGate.error}
                 />
               ))
             )}
@@ -184,7 +187,9 @@ async function ProjectDetail({ params }: { params: Promise<{ id: string }> }) {
               Payment Milestones
             </CardTitle>
             <CardDescription>
-              Track milestone progress and mark invoices as paid.
+              {isCompleted
+                ? COMPLETED_PROJECT_READONLY_REASON
+                : "Track milestone progress and mark invoices as paid."}
             </CardDescription>
           </CardHeader>
           <CardContent className="p-0">
@@ -212,9 +217,14 @@ async function ProjectDetail({ params }: { params: Promise<{ id: string }> }) {
                         milestoneId={m.id}
                         projectId={project.id}
                         status={m.status}
-                        canEdit
-                        canMarkPaid={canMarkMilestonePaid}
-                        markPaidDisabledReason={UNSIGNED_MILESTONE_PAID_REASON}
+                        canEdit={!isCompleted}
+                        canMarkPaid={milestonePaidGate.ok}
+                        markPaidDisabledReason={
+                          milestonePaidGate.ok
+                            ? UNSIGNED_MILESTONE_PAID_REASON
+                            : milestonePaidGate.error
+                        }
+                        readOnlyReason={COMPLETED_PROJECT_READONLY_REASON}
                       />
                     </div>
                   </div>
@@ -238,7 +248,8 @@ async function ProjectDetail({ params }: { params: Promise<{ id: string }> }) {
               <CreateChangeOrderDialog
                 projectId={project.id}
                 currency={project.currency}
-                disabled={!isApprovedActive}
+                disabled={!changeOrderGate.ok}
+                disabledReason={changeOrderGate.ok ? undefined : changeOrderGate.error}
                 planTier={planTier}
                 existingChangeOrderCount={changeOrders.length}
               />
@@ -303,7 +314,7 @@ async function ProjectDetail({ params }: { params: Promise<{ id: string }> }) {
                         )}
                       </div>
 
-                      {co.status === "pending" && (
+                      {co.status === "pending" && !isCompleted && (
                         <DeleteChangeOrderButton
                           changeOrderId={co.id}
                           projectId={project.id}

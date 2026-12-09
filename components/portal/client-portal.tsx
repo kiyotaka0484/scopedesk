@@ -28,7 +28,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { formatCurrency, formatDate, formatDateTime, formatUtcTimestamp } from "@/lib/format";
+import {
+  formatCurrency,
+  formatDate,
+  formatDateTime,
+  formatUtcTimestamp,
+  pluralize,
+} from "@/lib/format";
 import { approvedExtraDays, contractTotal, deliverableProgress } from "@/lib/projects";
 import type { ApiResult, PortalSignatureEvent, PublicProject } from "@/types/portal";
 
@@ -275,7 +281,7 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
                 )}
                 {extraDays > 0 && (
                   <p className="tabular mt-0.5 text-[11px] text-zinc-500">
-                    Includes +{extraDays} approved days
+                    Includes +{pluralize(extraDays, "approved day")}
                   </p>
                 )}
               </div>
@@ -652,7 +658,7 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
                           </p>
                           {co.added_days > 0 && (
                             <p className="tabular text-xs text-zinc-500">
-                              +{co.added_days} {co.added_days === 1 ? "day" : "days"}
+                              +{pluralize(co.added_days, "day")}
                             </p>
                           )}
                         </div>

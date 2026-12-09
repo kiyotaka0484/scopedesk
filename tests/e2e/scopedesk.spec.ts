@@ -206,24 +206,28 @@ test.describe("ScopeDesk public & E2E flows", () => {
     await page.goto("/reset-password");
     await expect(page.getByText(/reset link expired or missing/i)).toBeVisible();
 
-    // Legal & contact templates
+    // Legal & contact pages render configured or neutral copy — never raw bracket placeholders
+    const bracketPlaceholders = /\[COMPANY NAME\]|\[SUPPORT EMAIL\]|\[JURISDICTION\]|\[DATE\]/;
+
     await page.goto("/privacy");
     await expect(page.getByRole("heading", { name: /^privacy policy$/i })).toBeVisible();
-    await expect(page.getByText(/\[COMPANY NAME\]/).first()).toBeVisible();
+    await expect(page.locator("main")).not.toContainText(bracketPlaceholders);
 
     await page.goto("/terms");
     await expect(page.getByRole("heading", { name: /^terms of service$/i })).toBeVisible();
     await expect(page.getByText(/electronic-signature & scope-lock disclaimer/i)).toBeVisible();
+    await expect(page.locator("main")).not.toContainText(bracketPlaceholders);
 
     await page.goto("/contact");
     await expect(page.getByRole("heading", { name: /^contact us$/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /send message/i })).toBeVisible();
+    await expect(page.locator("main")).not.toContainText(bracketPlaceholders);
 
     await page.goto("/sitemap");
     await expect(page.getByRole("heading", { name: /^sitemap$/i })).toBeVisible();
   });
 
-  test("demo sandbox -> AI fallback draft -> send -> client sign -> locked -> change order approve", async ({
+  test("demo sandbox -> AI fallback draft -> send -> client sign -> locked -> mark milestone paid -> change order approve", async ({
     page,
     browser,
   }) => {
@@ -237,6 +241,16 @@ test.describe("ScopeDesk public & E2E flows", () => {
     await page.waitForURL("**/dashboard");
 
     await expect(page.getByText(/demo sandbox — data resets automatically/i)).toBeVisible();
+
+    // Verify seeded signed project has real canonical SHA-256 certificate & audit timeline
+    await page.getByRole("link", { name: /brand identity refresh/i }).first().click();
+    await page.waitForURL("**/dashboard/projects/*");
+    await expect(page.getByText(/activity & audit trail/i)).toBeVisible();
+    await expect(page.getByText(/scope signed & locked/i)).toBeVisible();
+    const seededPortalHref = await page
+      .getByRole("link", { name: /open client portal/i })
+      .getAttribute("href");
+    expect(seededPortalHref).toMatch(/^\/p\/[a-z0-9-]+$/);
 
     // Create new proposal with AI Scope Drafter (fallback mode)
     await page.goto("/dashboard/projects/new");
@@ -252,8 +266,9 @@ test.describe("ScopeDesk public & E2E flows", () => {
     await page.getByRole("button", { name: /^save$/i }).click();
     await page.waitForURL("**/dashboard/projects/*");
 
-    // Send to client (draft -> sent) with confirmation dialog
+    // Send to client (draft -> sent) with confirmation dialog (verify proper spacing: "3 milestones")
     await page.getByRole("button", { name: /send to client/i }).click();
+    await expect(page.getByText(/milestone sum \(3 milestones\)/i)).toBeVisible();
     await page.getByRole("button", { name: /confirm & send/i }).click();
     const portalLink = page.getByRole("link", { name: /open client portal/i });
     await expect(portalLink).toBeVisible();
@@ -265,6 +280,13 @@ test.describe("ScopeDesk public & E2E flows", () => {
     const clientPage = await clientContext.newPage();
 
     try {
+      // Confirm seeded signed project's Signature Certificate has a real SHA-256 hash
+      await clientPage.goto(seededPortalHref!);
+      await expect(clientPage.getByText(/signature certificate/i)).toBeVisible();
+      await expect(clientPage.getByText(/recorded prior to hash indexing/i)).toHaveCount(0);
+      await expect(clientPage.locator("main")).toContainText(/[a-f0-9]{64}/);
+
+      // Sign the newly created proposal
       await clientPage.goto(portalHref!);
       await expect(clientPage.getByRole("button", { name: /approve & lock scope/i })).toBeVisible();
 
@@ -275,11 +297,23 @@ test.describe("ScopeDesk public & E2E flows", () => {
       await expect(clientPage.getByText(/scope signed & locked by/i)).toBeVisible();
       await expect(clientPage.getByText(/signature certificate/i)).toBeVisible();
 
-      // Agency side reflects locked status and creates a priced change order
+      // Agency side reflects locked status and allows marking a milestone Paid (regression check)
       await page.reload();
       await expect(page.getByText(/signed & locked by/i)).toBeVisible();
       await expect(page.getByText(/activity & audit trail/i)).toBeVisible();
 
+      const markPaidBtn = page.getByRole("button", { name: /^mark paid$/i }).first();
+      await expect(markPaidBtn).toBeEnabled();
+      await markPaidBtn.click();
+      await expect(page.getByText(/milestone updated to paid/i)).toBeVisible();
+      await expect(page.getByText("$4,000.00")).toBeVisible();
+
+      // Persist across a hard reload
+      await page.reload();
+      await expect(page.getByText("$4,000.00")).toBeVisible();
+      await expect(page.getByLabel("Update milestone status").first()).toHaveValue("paid");
+
+      // Create a priced change order
       await page.getByRole("button", { name: /new change order/i }).click();
       await page.getByLabel(/change order title/i).fill("Add multilingual footer");
       await page.getByLabel(/added fee/i).fill("750");
@@ -293,6 +327,14 @@ test.describe("ScopeDesk public & E2E flows", () => {
       await expect(clientPage.getByText("Add multilingual footer")).toBeVisible();
       await clientPage.getByRole("button", { name: /approve \(\+/i }).click();
       await expect(clientPage.getByText(/approved by maya chen/i)).toBeVisible();
+
+      // Auto-created change-order milestone can also be marked Paid on the locked project
+      await page.reload();
+      await expect(page.getByText("Change order: Add multilingual footer")).toBeVisible();
+      await page.getByRole("button", { name: /^mark paid$/i }).last().click();
+      await expect(page.getByText(/milestone updated to paid/i)).toBeVisible();
+      await page.reload();
+      await expect(page.getByText("$4,750.00")).toBeVisible();
     } finally {
       await clientContext.close();
     }

@@ -1,3 +1,5 @@
+import { defaultEmailFooterNote } from "@/lib/site-config";
+
 export type EmailSummaryRow = {
   label: string;
   value: string;
@@ -48,9 +50,8 @@ export function renderScopeDeskEmail(opts: ScopeDeskEmailTemplateOptions): {
   const preheader = escapeHtml(opts.preheader);
   const ctaLabel = escapeHtml(opts.ctaLabel);
   const ctaUrl = escapeHtml(opts.ctaUrl);
-  const footerNote = escapeHtml(
-    opts.footerNote ?? "Sent via ScopeDesk — Proposals, Scope Protection & Client Approvals.",
-  );
+  const resolvedFooterNote = opts.footerNote ?? defaultEmailFooterNote();
+  const footerNote = escapeHtml(resolvedFooterNote);
 
   const rowsHtml =
     opts.summaryRows && opts.summaryRows.length > 0
@@ -137,7 +138,7 @@ ${textRows}
 ${opts.ctaLabel}: ${opts.ctaUrl}
 
 ---
-${opts.footerNote ?? "Sent via ScopeDesk — Proposals, Scope Protection & Client Approvals."}
+${resolvedFooterNote}
 `;
 
   return { html, text };

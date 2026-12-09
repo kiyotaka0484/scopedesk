@@ -18,8 +18,10 @@ import {
   isProPlan,
 } from "@/lib/plans";
 import {
+  canCreateProjectChangeOrder,
   canSetMilestoneStatus,
   canToggleDeliverable,
+  COMPLETED_CHANGE_ORDER_REASON,
   evaluateProjectCompletion,
 } from "@/lib/project-rules";
 import {
@@ -848,15 +850,49 @@ export async function updateMilestoneStatusAction(input: {
     return { ok: false, error: gate.error };
   }
 
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("milestones")
     .update({ status })
     .eq("id", milestoneId)
-    .eq("project_id", projectId);
+    .eq("project_id", projectId)
+    .select("id")
+    .maybeSingle();
 
   if (error) {
-    console.error("[update-milestone-status]", error);
-    return { ok: false, error: "Could not update milestone status." };
+    console.error("[update-milestone-status]", {
+      code: error.code,
+      message: error.message,
+      details: error.details,
+      hint: error.hint,
+      projectId,
+      milestoneId,
+      status,
+    });
+
+    if (error.code === "42501") {
+      return {
+        ok: false,
+        error: "This milestone could not be updated because the proposal scope is locked.",
+      };
+    }
+    if (error.code === "23514") {
+      return {
+        ok: false,
+        error: "That milestone status is not allowed for the current proposal state.",
+      };
+    }
+    if (error.code === "42703" || error.code === "42883") {
+      return {
+        ok: false,
+        error: "Database trigger configuration is out of date. Please apply the latest schema.",
+      };
+    }
+
+    return { ok: false, error: "Could not update milestone status. Please refresh and try again." };
+  }
+
+  if (!updated) {
+    return { ok: false, error: "Milestone not found on this project." };
   }
 
   invalidateWorkspace(user.id, { projectId, publicSlug: project.public_slug });
@@ -899,10 +935,11 @@ export async function createChangeOrderAction(
   ]);
 
   if (!project) return { ok: false, error: "Project not found." };
-  if (project.status !== "approved") {
+  const coGate = canCreateProjectChangeOrder(project.status);
+  if (!coGate.ok) {
     return {
       ok: false,
-      error: "Change orders can only be added once the client has signed and locked the project.",
+      error: coGate.error,
     };
   }
 
@@ -1060,6 +1097,21 @@ export async function deleteChangeOrderAction(
   const { supabase, user } = await requireAuthUser();
   if (!user) return { ok: false, error: "You must be signed in." };
 
+  const { data: project } = await supabase
+    .from("projects")
+    .select("id, status, public_slug")
+    .eq("id", parsedProj.data)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!project) {
+    return { ok: false, error: "Project not found." };
+  }
+
+  if (project.status === "completed") {
+    return { ok: false, error: COMPLETED_CHANGE_ORDER_REASON };
+  }
+
   const { error } = await supabase
     .from("change_orders")
     .delete()
@@ -1072,16 +1124,9 @@ export async function deleteChangeOrderAction(
     return { ok: false, error: "Only pending change orders can be deleted." };
   }
 
-  const { data: project } = await supabase
-    .from("projects")
-    .select("public_slug")
-    .eq("id", parsedProj.data)
-    .eq("user_id", user.id)
-    .maybeSingle();
-
   invalidateWorkspace(user.id, {
     projectId: parsedProj.data,
-    publicSlug: project?.public_slug,
+    publicSlug: project.public_slug,
   });
   return { ok: true };
 }

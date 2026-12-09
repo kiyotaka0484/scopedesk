@@ -19,19 +19,15 @@ const DEMO_PROFILE_DEFAULTS = {
  * Inserts the 3-project sample workspace for `userId` in 2 bulk network waves:
  *   Wave 1: single bulk INSERT of all 3 normalized project rows (pre-generated UUIDs)
  *   Wave 2: parallel bulk writes for profile defaults, all scope_items, all milestones,
- *           and all change_orders (1 call per table).
+ *           all change_orders, and all audit_events (1 call per table).
  *
  * Uses the service-role client. Falls back safely to creating the profile row first
  * if `projects.user_id` FK fails (e.g. if the auth signup trigger did not run).
  */
 export async function seedDemoWorkspace(admin: AdminClient, userId: string) {
   const specs = buildDemoProjects();
-  const { projectRows, scopeRows, milestoneRows, changeOrderRows } = buildProjectInsertRows(
-    userId,
-    specs,
-    generatePublicSlug,
-    randomUUID,
-  );
+  const { projectRows, scopeRows, milestoneRows, changeOrderRows, auditEventRows } =
+    buildProjectInsertRows(userId, specs, generatePublicSlug, randomUUID);
 
   let profileUpserted = false;
 
@@ -70,6 +66,9 @@ export async function seedDemoWorkspace(admin: AdminClient, userId: string) {
       : Promise.resolve({ error: null }),
     changeOrderRows.length
       ? admin.from("change_orders").insert(changeOrderRows)
+      : Promise.resolve({ error: null }),
+    auditEventRows.length
+      ? admin.from("audit_events").insert(auditEventRows)
       : Promise.resolve({ error: null }),
   ]);
 

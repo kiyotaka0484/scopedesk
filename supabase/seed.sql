@@ -18,6 +18,11 @@ declare
   v_existing_count integer;
   v_proj_approved uuid;
   v_proj_sent uuid;
+  v_due_1 date := current_date - 14;
+  v_due_2 date := current_date + 7;
+  v_due_3 date := current_date + 21;
+  v_canonical_approved text;
+  v_approved_hash text;
 begin
   select id into v_user_id
   from public.profiles
@@ -37,6 +42,15 @@ begin
     raise notice 'ScopeDesk seed skipped: workspace % already has % project(s).', v_user_id, v_existing_count;
     return;
   end if;
+
+  -- Compute canonical SHA-256 scope hash matching lib/audit-helpers.ts (built-in pg sha256)
+  v_canonical_approved := format(
+    '{"version":1,"title":"Brand Identity Refresh","summary":"Visual identity refresh ahead of Northwind''s third cafe opening — logo suite, color/type system, and brand guidelines.","currency":"USD","totalAmount":"12500.00","deliverables":[{"title":"Brand discovery workshop","description":"Half-day stakeholder positioning session."},{"title":"Logo suite","description":"Primary, secondary, and icon marks in SVG/PNG."},{"title":"Brand guidelines (40 pages)","description":"Usage rules, spacing, and typography specs."}],"outOfScope":[{"title":"Packaging and label design","description":"Quoted separately via change order."},{"title":"Website design or development","description":""}],"milestones":[{"title":"Kickoff deposit (40%%)","amount":"5000.00","dueDate":"%s"},{"title":"Identity delivery (30%%)","amount":"3750.00","dueDate":"%s"},{"title":"Guidelines hand-off (30%%)","amount":"3750.00","dueDate":"%s"}]}',
+    to_char(v_due_1, 'YYYY-MM-DD'),
+    to_char(v_due_2, 'YYYY-MM-DD'),
+    to_char(v_due_3, 'YYYY-MM-DD')
+  );
+  v_approved_hash := encode(sha256(convert_to(v_canonical_approved, 'UTF8')), 'hex');
 
   -- 1. Signed & locked project with a pending agency change order
   insert into public.projects (
@@ -66,7 +80,7 @@ begin
     'Maya Chen',
     now() - interval '9 days',
     now() - interval '9 days',
-    'seed-demo-sha256-placeholder-northwind-0001'
+    v_approved_hash
   )
   on conflict (public_slug) do nothing
   returning id into v_proj_approved;
@@ -80,9 +94,9 @@ begin
       (v_proj_approved, 'Website design or development', null, 'out_of_scope', false, 4);
 
     insert into public.milestones (project_id, title, amount, due_date, status, sort_order) values
-      (v_proj_approved, 'Kickoff deposit (40%)', 5000.00, (current_date - 14), 'paid', 0),
-      (v_proj_approved, 'Identity delivery (30%)', 3750.00, (current_date + 7), 'in_progress', 1),
-      (v_proj_approved, 'Guidelines hand-off (30%)', 3750.00, (current_date + 21), 'pending', 2);
+      (v_proj_approved, 'Kickoff deposit (40%)', 5000.00, v_due_1, 'paid', 0),
+      (v_proj_approved, 'Identity delivery (30%)', 3750.00, v_due_2, 'in_progress', 1),
+      (v_proj_approved, 'Guidelines hand-off (30%)', 3750.00, v_due_3, 'pending', 2);
 
     insert into public.change_orders (
       project_id, title, description, added_amount, added_days, status, requested_by
@@ -95,6 +109,11 @@ begin
       'pending',
       'agency'
     );
+
+    insert into public.audit_events (project_id, event_type, actor_name, user_agent, document_hash, metadata, created_at) values
+      (v_proj_approved, 'sent', 'Northstar Studio', 'ScopeDesk Seed', null, '{"client_name":"Northwind Coffee Co.","total_amount":12500,"currency":"USD"}'::jsonb, now() - interval '15 days'),
+      (v_proj_approved, 'viewed', 'Maya Chen', 'ScopeDesk Seed', null, jsonb_build_object('day', to_char(now() - interval '9 days', 'YYYY-MM-DD')), now() - interval '9 days' - interval '3 hours'),
+      (v_proj_approved, 'approved', 'Maya Chen', 'ScopeDesk Seed', v_approved_hash, '{"total_amount":12500,"currency":"USD"}'::jsonb, now() - interval '9 days');
   end if;
 
   -- 2. Proposal awaiting client signature in /p/[slug]
@@ -134,5 +153,9 @@ begin
       (v_proj_sent, 'Project deposit (30%)', 5520.00, (current_date + 5), 'pending', 0),
       (v_proj_sent, 'Design sign-off (40%)', 7360.00, (current_date + 30), 'pending', 1),
       (v_proj_sent, 'Launch (30%)', 5520.00, (current_date + 60), 'pending', 2);
+
+    insert into public.audit_events (project_id, event_type, actor_name, user_agent, document_hash, metadata, created_at) values
+      (v_proj_sent, 'sent', 'Northstar Studio', 'ScopeDesk Seed', null, '{"client_name":"Lumen Health Clinic","total_amount":18400,"currency":"USD"}'::jsonb, now() - interval '3 days'),
+      (v_proj_sent, 'viewed', 'Lumen Health Clinic', 'ScopeDesk Seed', null, jsonb_build_object('day', to_char(now() - interval '2 days', 'YYYY-MM-DD')), now() - interval '2 days');
   end if;
 end $$;

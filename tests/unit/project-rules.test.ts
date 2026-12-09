@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  canCreateProjectChangeOrder,
   canSetMilestoneStatus,
   canToggleDeliverable,
   evaluateProjectCompletion,
@@ -11,20 +12,36 @@ import type { AuditEventType } from "@/types/database";
 const UUID_REGEX = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 describe("project state rules", () => {
-  it("blocks deliverable completion while project is draft or sent", () => {
+  it("blocks deliverable completion while unsigned or completed and allows on approved", () => {
     expect(canToggleDeliverable("draft").ok).toBe(false);
     expect(canToggleDeliverable("sent").ok).toBe(false);
     expect(canToggleDeliverable("approved")).toEqual({ ok: true });
-    expect(canToggleDeliverable("completed")).toEqual({ ok: true });
+    expect(canToggleDeliverable("completed").ok).toBe(false);
   });
 
-  it("blocks marking milestones Paid while project is unsigned", () => {
+  it("blocks In progress and Paid while unsigned, enforces completed read-only, and allows approved", () => {
     expect(canSetMilestoneStatus("draft", "paid").ok).toBe(false);
-    expect(canSetMilestoneStatus("sent", "paid").ok).toBe(false);
+    expect(canSetMilestoneStatus("draft", "in_progress").ok).toBe(false);
     expect(canSetMilestoneStatus("draft", "pending")).toEqual({ ok: true });
-    expect(canSetMilestoneStatus("sent", "in_progress")).toEqual({ ok: true });
+    expect(canSetMilestoneStatus("sent", "paid").ok).toBe(false);
+    expect(canSetMilestoneStatus("sent", "in_progress").ok).toBe(false);
+    expect(canSetMilestoneStatus("sent", "pending")).toEqual({ ok: true });
+    expect(canSetMilestoneStatus("approved", "pending")).toEqual({ ok: true });
+    expect(canSetMilestoneStatus("approved", "in_progress")).toEqual({ ok: true });
     expect(canSetMilestoneStatus("approved", "paid")).toEqual({ ok: true });
-    expect(canSetMilestoneStatus("completed", "paid")).toEqual({ ok: true });
+    expect(canSetMilestoneStatus("completed", "paid").ok).toBe(false);
+    expect(canSetMilestoneStatus("completed", "in_progress").ok).toBe(false);
+  });
+
+  it("returns distinct disabled explanations for unsigned vs completed change orders", () => {
+    expect(canCreateProjectChangeOrder("approved")).toEqual({ ok: true });
+    const draftRes = canCreateProjectChangeOrder("draft");
+    expect(draftRes.ok).toBe(false);
+    if (!draftRes.ok) expect(draftRes.error).toMatch(/signs/i);
+
+    const completedRes = canCreateProjectChangeOrder("completed");
+    expect(completedRes.ok).toBe(false);
+    if (!completedRes.ok) expect(completedRes.error).toMatch(/reopen/i);
   });
 
   it("requires approved status and warns/requires override when marking incomplete or unpaid projects completed", () => {

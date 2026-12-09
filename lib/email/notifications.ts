@@ -4,6 +4,7 @@ import { sendEmail, type SendEmailResult } from "@/lib/email/send";
 import { renderScopeDeskEmail } from "@/lib/email/template";
 import { getAppUrl } from "@/lib/env";
 import { formatCurrency } from "@/lib/format";
+import { getSiteConfig } from "@/lib/site-config";
 import type { AdminClient } from "@/lib/supabase/admin";
 
 export async function sendProposalToClientEmail(params: {
@@ -19,6 +20,7 @@ export async function sendProposalToClientEmail(params: {
   const portalUrl = `${getAppUrl()}/p/${params.publicSlug}`;
   const formattedTotal = formatCurrency(params.totalAmount, params.currency);
 
+  const site = getSiteConfig();
   const { html, text } = renderScopeDeskEmail({
     preheader: `${params.agencyName} shared a proposal (${formattedTotal}) for your review and approval.`,
     agencyName: params.agencyName,
@@ -32,7 +34,7 @@ export async function sendProposalToClientEmail(params: {
     ],
     ctaLabel: "Review & Approve Proposal",
     ctaUrl: portalUrl,
-    footerNote: `Prepared by ${params.agencyName} via ScopeDesk.`,
+    footerNote: `Prepared by ${params.agencyName} via ${site.productName}${site.supportEmail ? ` · Support: ${site.supportEmail}` : ""}.`,
   });
 
   return sendEmail({

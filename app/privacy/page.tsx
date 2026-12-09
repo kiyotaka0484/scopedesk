@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { PublicPageShell } from "@/components/layout/public-page-shell";
+import { getSiteConfig } from "@/lib/site-config";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
@@ -10,6 +11,8 @@ export const metadata: Metadata = {
 };
 
 export default function PrivacyPage() {
+  const site = getSiteConfig();
+
   return (
     <PublicPageShell>
       <article className="space-y-8 text-sm leading-relaxed text-zinc-700">
@@ -17,18 +20,33 @@ export default function PrivacyPage() {
           <p className="text-xs font-semibold tracking-wider text-primary uppercase">Legal</p>
           <h1 className="text-3xl font-semibold tracking-tight text-zinc-950">Privacy Policy</h1>
           <p className="text-xs text-zinc-500">
-            Effective date: [DATE] · Operator: [COMPANY NAME] · Jurisdiction: [JURISDICTION]
+            Last updated: {site.legalLastUpdated}
+            {site.companyName ? ` · Operator: ${site.companyName}` : ""}
+            {site.jurisdiction ? ` · Jurisdiction: ${site.jurisdiction}` : ""}
           </p>
         </header>
 
         <section className="space-y-3">
           <h2 className="text-lg font-semibold text-zinc-950">1. Who we are</h2>
           <p>
-            This Privacy Policy explains how <strong>[COMPANY NAME]</strong> (&ldquo;we&rdquo;,
-            &ldquo;us&rdquo;) collects, uses, and protects personal data when you visit ScopeDesk,
-            create an agency workspace, review or sign a proposal in a client portal, or contact us.
-            If you have questions or privacy requests, email us at{" "}
-            <strong className="text-zinc-900">[SUPPORT EMAIL]</strong> or use our{" "}
+            This Privacy Policy explains how <strong>{site.operatorLabel}</strong> (&ldquo;we&rdquo;,
+            &ldquo;us&rdquo;) collects, uses, and protects personal data when you visit{" "}
+            {site.productName}, create an agency workspace, review or sign a proposal in a client
+            portal, or contact us. If you have questions or privacy requests,{" "}
+            {site.supportEmail ? (
+              <>
+                email us at{" "}
+                <a
+                  href={`mailto:${site.supportEmail}`}
+                  className="font-medium text-primary underline underline-offset-2"
+                >
+                  {site.supportEmail}
+                </a>{" "}
+                or use our{" "}
+              </>
+            ) : (
+              <>reach out through our </>
+            )}
             <Link href="/contact" className="font-medium text-primary underline underline-offset-2">
               contact page
             </Link>
@@ -70,7 +88,7 @@ export default function PrivacyPage() {
 
         <section className="space-y-3">
           <h2 className="text-lg font-semibold text-zinc-950">3. Service providers (sub-processors)</h2>
-          <p>We rely on trusted infrastructure providers to operate ScopeDesk:</p>
+          <p>We rely on trusted infrastructure providers to operate {site.productName}:</p>
           <ul className="list-disc space-y-2 pl-5">
             <li>
               <strong>Supabase:</strong> PostgreSQL database hosting, row-level security, and user
@@ -123,10 +141,30 @@ export default function PrivacyPage() {
             </li>
             <li>
               <strong>Deletion on request:</strong> you may delete individual proposals directly
-              from your dashboard, or request full account and personal data deletion at any time by
-              emailing <strong className="text-zinc-900">[SUPPORT EMAIL]</strong>. We will verify
-              ownership and process deletion requests within 30 days unless retention is required by
-              applicable law in [JURISDICTION].
+              from your dashboard, or request full account and personal data deletion at any time{" "}
+              {site.supportEmail ? (
+                <>
+                  by emailing{" "}
+                  <a
+                    href={`mailto:${site.supportEmail}`}
+                    className="font-medium text-primary underline underline-offset-2"
+                  >
+                    {site.supportEmail}
+                  </a>
+                </>
+              ) : (
+                <>
+                  through our{" "}
+                  <Link
+                    href="/contact"
+                    className="font-medium text-primary underline underline-offset-2"
+                  >
+                    contact page
+                  </Link>
+                </>
+              )}
+              . We will verify ownership and process deletion requests within 30 days unless
+              retention is required by applicable law in {site.jurisdictionLabel}.
             </li>
           </ul>
         </section>
@@ -136,10 +174,10 @@ export default function PrivacyPage() {
             6. Electronic signatures &amp; audit records
           </h2>
           <p>
-            ScopeDesk stores electronic sign-off records (signer name, UTC timestamp, SHA-256 scope
-            hash, and audit event history) so agencies and clients share a clear written record of
-            what was approved. Recording a signature in ScopeDesk does not constitute legal advice.
-            Please review our{" "}
+            {site.productName} stores electronic sign-off records (signer name, UTC timestamp,
+            SHA-256 scope hash, and audit event history) so agencies and clients share a clear
+            written record of what was approved. Recording a signature in {site.productName} does
+            not constitute legal advice. Please review our{" "}
             <Link href="/terms" className="font-medium text-primary underline underline-offset-2">
               Terms of Service
             </Link>{" "}
@@ -150,11 +188,24 @@ export default function PrivacyPage() {
         <section className="space-y-3">
           <h2 className="text-lg font-semibold text-zinc-950">7. Contact &amp; privacy rights</h2>
           <p>
-            Depending on your location (including [JURISDICTION]), you may have rights to access,
-            correct, export, or delete personal data we hold about you. Reach out to{" "}
-            <strong className="text-zinc-900">[SUPPORT EMAIL]</strong> or submit a request via{" "}
+            Depending on your location (including {site.jurisdictionLabel}), you may have rights to
+            access, correct, export, or delete personal data we hold about you.{" "}
+            {site.supportEmail ? (
+              <>
+                Reach out to{" "}
+                <a
+                  href={`mailto:${site.supportEmail}`}
+                  className="font-medium text-primary underline underline-offset-2"
+                >
+                  {site.supportEmail}
+                </a>{" "}
+                or submit a request via{" "}
+              </>
+            ) : (
+              <>Submit a request anytime via </>
+            )}
             <Link href="/contact" className="font-medium text-primary underline underline-offset-2">
-              /contact
+              our contact form
             </Link>
             .
           </p>

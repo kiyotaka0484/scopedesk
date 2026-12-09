@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useOptimistic, useState, useTransition } from "react";
+import { useEffect, useMemo, useOptimistic, useState, useTransition } from "react";
 import {
   ArrowUpRight,
   Copy,
@@ -24,7 +24,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { formatCurrency, formatDateTime } from "@/lib/format";
+import { formatCurrency, formatDateTime, pluralize } from "@/lib/format";
+import {
+  unmarkProjectDeleting,
+  useOptimisticDeletedProjectIds,
+} from "@/lib/optimistic-deletes";
 import { contractTotal, deliverableProgress } from "@/lib/projects";
 import { cn } from "@/lib/utils";
 import type {
@@ -68,11 +72,28 @@ export function ProjectsList({
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [, startDuplicateTransition] = useTransition();
+  const deletingIds = useOptimisticDeletedProjectIds();
+
+  // Clean up optimistic deletion markers once server props no longer contain them.
+  useEffect(() => {
+    if (deletingIds.size === 0) return;
+    const serverIds = new Set(projects.map((p) => p.id));
+    for (const id of deletingIds) {
+      if (!serverIds.has(id)) {
+        unmarkProjectDeleting(id);
+      }
+    }
+  }, [projects, deletingIds]);
+
+  const visibleServerProjects = useMemo(
+    () => (deletingIds.size === 0 ? projects : projects.filter((p) => !deletingIds.has(p.id))),
+    [projects, deletingIds],
+  );
 
   const [optimisticProjects, dispatchOptimistic] = useOptimistic<
     OptimisticListItem[],
     OptimisticProjectsAction
-  >(projects, (state, action) => {
+  >(visibleServerProjects, (state, action) => {
     if (action.type === "delete") {
       return state.filter((p) => p.id !== action.id);
     }
@@ -336,7 +357,7 @@ export function ProjectsList({
                             variant="outline"
                             className="border-amber-200 bg-amber-50 text-amber-800"
                           >
-                            {pendingCos} pending change {pendingCos === 1 ? "order" : "orders"}
+                            {pluralize(pendingCos, "pending change order")}
                           </Badge>
                         )}
                       </div>
@@ -425,9 +446,6 @@ export function ProjectsList({
                             <DeleteProjectDialog
                               projectId={project.id}
                               projectTitle={project.title}
-                              onOptimisticDelete={() =>
-                                dispatchOptimistic({ type: "delete", id: project.id })
-                              }
                             />
                           </>
                         )}

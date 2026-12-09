@@ -1,8 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
-import { Check, Loader2, Palette, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { AlertTriangle, Check, Loader2, Palette, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { updateProfileSettingsAction } from "@/app/dashboard/actions";
@@ -11,6 +11,14 @@ import { ProjectStatusBadge } from "@/components/project/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DEFAULT_BRAND_COLOR, isProPlan } from "@/lib/plans";
@@ -48,7 +56,70 @@ export function SettingsForm({
   const [brandColor, setBrandColor] = useState(initial.brandColor || DEFAULT_BRAND_COLOR);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [pendingNavHref, setPendingNavHref] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        fullName,
+        agencyName,
+        currency,
+        brandColor,
+      }),
+    [fullName, agencyName, currency, brandColor],
+  );
+  const [savedSnapshot, setSavedSnapshot] = useState<string>(() => currentSnapshot);
+  const bypassUnsavedGuardRef = useRef(false);
+  const isDirty = currentSnapshot !== savedSnapshot;
+
+  useEffect(() => {
+    if (!isDirty) return;
+    function handleBeforeUnload(e: BeforeUnloadEvent) {
+      if (bypassUnsavedGuardRef.current) return;
+      e.preventDefault();
+      e.returnValue = "";
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isDirty]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    function handleDocumentClick(e: MouseEvent) {
+      if (bypassUnsavedGuardRef.current) return;
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const anchor = target?.closest("a[href]") as HTMLAnchorElement | null;
+      if (!anchor) return;
+      if (anchor.target && anchor.target !== "_self") return;
+      if (anchor.hasAttribute("download")) return;
+
+      const hrefAttr = anchor.getAttribute("href");
+      if (!hrefAttr || hrefAttr.startsWith("#")) return;
+
+      let nextUrl: URL;
+      try {
+        nextUrl = new URL(anchor.href, window.location.href);
+      } catch {
+        return;
+      }
+      if (nextUrl.origin !== window.location.origin) return;
+      const currentUrl = new URL(window.location.href);
+      if (nextUrl.pathname === currentUrl.pathname && nextUrl.search === currentUrl.search) {
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+      setPendingNavHref(`${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
+    }
+
+    document.addEventListener("click", handleDocumentClick, true);
+    return () => document.removeEventListener("click", handleDocumentClick, true);
+  }, [isDirty]);
 
   const isPro = isProPlan(initial.planTier);
   const previewBrandColor = /^#[0-9A-Fa-f]{6}$/.test(brandColor)
@@ -93,18 +164,60 @@ export function SettingsForm({
         return;
       }
 
+      bypassUnsavedGuardRef.current = true;
+      setSavedSnapshot(currentSnapshot);
       router.refresh();
       toast.success("Agency settings saved. Client portals updated.");
+      bypassUnsavedGuardRef.current = false;
     });
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
+    <div
+      data-unsaved-dirty={isDirty ? "true" : undefined}
+      className="grid gap-6 lg:grid-cols-[1fr_340px]"
+    >
       <UpgradePlanModal
         open={upgradeOpen}
         onOpenChange={setUpgradeOpen}
         reason="branding"
       />
+      <Dialog
+        open={pendingNavHref !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingNavHref(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="size-4 text-amber-600" />
+              Leave without saving?
+            </DialogTitle>
+            <DialogDescription>
+              You have unsaved changes to your agency settings. If you leave now, your edits will be
+              lost.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setPendingNavHref(null)}>
+              Stay on page
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                const target = pendingNavHref;
+                bypassUnsavedGuardRef.current = true;
+                setPendingNavHref(null);
+                if (target) router.push(target);
+              }}
+            >
+              Discard changes
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Card className="border-zinc-200/90 bg-white shadow-2xs">
         <CardHeader className="border-b border-zinc-100 pb-4">
           <CardTitle className="text-base font-semibold text-zinc-950">
@@ -257,7 +370,17 @@ export function SettingsForm({
               )}
             </div>
 
-            <div className="flex items-center justify-end border-t border-zinc-100 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-4">
+              <div>
+                {isDirty && (
+                  <Badge
+                    variant="outline"
+                    className="border-amber-200 bg-amber-50 text-[11px] font-medium text-amber-800"
+                  >
+                    Unsaved changes
+                  </Badge>
+                )}
+              </div>
               <Button type="submit" disabled={isPending}>
                 {isPending ? (
                   <>

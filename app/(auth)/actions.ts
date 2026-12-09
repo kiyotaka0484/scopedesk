@@ -11,6 +11,7 @@ import {
   provisionDemoLogin,
 } from "@/lib/demo/session";
 import { getAppUrl, isDemoEnabled, isSupabaseConfigured } from "@/lib/env";
+import { pluralize } from "@/lib/format";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -153,7 +154,7 @@ export async function forgotPasswordAction(
   if (!limit.allowed) {
     const minutes = Math.max(1, Math.ceil(limit.retryAfterSeconds / 60));
     return {
-      error: `Too many password reset requests. Please wait about ${minutes} ${minutes === 1 ? "minute" : "minutes"} and try again.`,
+      error: `Too many password reset requests. Please wait about ${pluralize(minutes, "minute")} and try again.`,
       values: { email: rawEmail },
     };
   }
@@ -254,7 +255,7 @@ export async function demoSignInAction(): Promise<AuthFormState> {
   if (!limit.allowed) {
     const minutes = Math.max(1, Math.ceil(limit.retryAfterSeconds / 60));
     return {
-      error: `Too many demo workspaces started from this network. Please try again in about ${minutes} ${minutes === 1 ? "minute" : "minutes"}, or create a free account.`,
+      error: `Too many demo workspaces started from this network. Please try again in about ${pluralize(minutes, "minute")}, or create a free account.`,
     };
   }
 

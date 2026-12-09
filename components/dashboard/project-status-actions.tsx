@@ -29,7 +29,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, pluralize } from "@/lib/format";
 import { evaluateProjectCompletion } from "@/lib/project-rules";
 import type { ProjectStatus } from "@/types/database";
 
@@ -218,14 +218,23 @@ export function ProjectStatusActions({
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-zinc-500">
-                Milestone sum ({milestoneCount}{" "}
-                {milestoneCount === 1 ? "milestone" : "milestones"})
+                Milestone sum ({pluralize(milestoneCount, "milestone")})
               </span>
               <span className="tabular font-semibold text-zinc-950">
                 {formatCurrency(milestoneTotal, currency)}
               </span>
             </div>
           </div>
+
+          {baseTotal <= 0 && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-950">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
+              <p>
+                This proposal has a <strong>{formatCurrency(0, currency)}</strong> total. Confirm
+                this is intentional before sending it to your client.
+              </p>
+            </div>
+          )}
 
           <DialogFooter>
             <Button
@@ -258,7 +267,7 @@ export function ProjectStatusActions({
               ) : (
                 <>
                   <Send className="size-3.5" />
-                  Confirm &amp; Send
+                  {baseTotal <= 0 ? "Confirm & Send ($0)" : "Confirm & Send"}
                 </>
               )}
             </Button>
@@ -308,8 +317,7 @@ export function ProjectStatusActions({
                   <span>Remaining unpaid</span>
                   <span className="tabular font-semibold">
                     {formatCurrency(completionCheck.unpaidAmount, currency)} (
-                    {completionCheck.unpaidMilestones}{" "}
-                    {completionCheck.unpaidMilestones === 1 ? "milestone" : "milestones"})
+                    {pluralize(completionCheck.unpaidMilestones, "milestone")})
                   </span>
                 </div>
               )}

@@ -9,7 +9,7 @@ import { ProjectStatusActions } from "@/components/dashboard/project-status-acti
 import { ProjectStatusBadge } from "@/components/project/status-badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { formatCurrency, formatDateTime } from "@/lib/format";
+import { formatCurrency, formatDateTime, pluralize } from "@/lib/format";
 import type { ProjectStatus } from "@/types/database";
 
 export function ProjectDetailHeader({
@@ -169,7 +169,9 @@ export function ProjectDetailHeader({
                 </span>
               </div>
               {extraDays > 0 && (
-                <span className="tabular font-medium">+{extraDays} days via change orders</span>
+                <span className="tabular font-medium">
+                  +{pluralize(extraDays, "day")} via change orders
+                </span>
               )}
             </div>
           )}

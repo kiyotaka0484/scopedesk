@@ -1,4 +1,9 @@
-import type { TablesInsert } from "@/types/database";
+import {
+  buildCanonicalChangeOrderSnapshot,
+  buildCanonicalScopeSnapshot,
+  computeSha256Hex,
+} from "@/lib/audit-helpers";
+import type { AuditEventType, Json, TablesInsert } from "@/types/database";
 
 /**
  * Pure fixture definitions and normalized row builders for the demo sandbox.
@@ -344,9 +349,34 @@ export type SeedProjectInsertRow = {
   created_at: string;
 };
 
+export type SeedAuditEventInsertRow = {
+  id: string;
+  project_id: string;
+  event_type: AuditEventType;
+  actor_name: string | null;
+  ip_hash: string | null;
+  user_agent: string | null;
+  document_hash: string | null;
+  metadata: Json;
+  created_at: string;
+};
+
+function shiftIso(iso: string, offsetMs: number): string {
+  const ms = new Date(iso).getTime();
+  return new Date((Number.isFinite(ms) ? ms : Date.now()) + offsetMs).toISOString();
+}
+
+const HOUR = 60 * 60 * 1000;
+
 /**
  * Normalizes every project row to the exact same key set so a single bulk
  * PostgREST insert into `projects` never pads omitted columns with NULL.
+ *
+ * For signed seeded projects (`approved` / `completed`), computes a real
+ * SHA-256 `signed_document_hash` via `buildCanonicalScopeSnapshot` +
+ * `computeSha256Hex` and emits matching `audit_events` (`sent`, `viewed`,
+ * `approved`, plus change-order & completion events) so the Signature
+ * Certificate and Activity Timeline are always authentic and populated.
  */
 export function buildProjectInsertRows(
   userId: string,
@@ -359,15 +389,53 @@ export function buildProjectInsertRows(
   scopeRows: ReturnType<typeof buildScopeInsertRows>;
   milestoneRows: ReturnType<typeof buildMilestoneInsertRows>;
   changeOrderRows: ReturnType<typeof buildChangeOrderInsertRows>;
+  auditEventRows: SeedAuditEventInsertRow[];
 } {
   const projectRows: SeedProjectInsertRow[] = [];
   const scopeRows: ReturnType<typeof buildScopeInsertRows> = [];
   const milestoneRows: ReturnType<typeof buildMilestoneInsertRows> = [];
   const changeOrderRows: ReturnType<typeof buildChangeOrderInsertRows> = [];
+  const auditEventRows: SeedAuditEventInsertRow[] = [];
+
+  const demoAgencyName = "Northstar Studio";
 
   for (const spec of specs) {
     const id = generateId();
     const p = spec.project;
+    const status = p.status ?? "draft";
+    const currency = p.currency ?? "USD";
+    const totalAmount = p.total_amount ?? 0;
+    const createdAt = p.created_at ?? fallbackCreatedAt;
+
+    const projScopeRows = buildScopeInsertRows(id, spec.scope);
+    const projMilestoneRows = buildMilestoneInsertRows(id, spec.milestones);
+    const projChangeOrderRows = buildChangeOrderInsertRows(
+      id,
+      spec.changeOrders,
+      fallbackCreatedAt,
+      generateId,
+    );
+
+    const isSigned = status === "approved" || status === "completed";
+    let signedDocumentHash: string | null = p.signed_document_hash ?? null;
+
+    if (isSigned && !signedDocumentHash) {
+      // Exclude post-approval change-order milestones when computing the
+      // canonical hash of the originally signed base proposal terms.
+      const baseMilestones = projMilestoneRows.filter(
+        (m) => !m.title.startsWith("Change order:"),
+      );
+      const canonical = buildCanonicalScopeSnapshot({
+        title: p.title,
+        summary: p.summary ?? null,
+        totalAmount,
+        currency,
+        scopeItems: projScopeRows,
+        milestones: baseMilestones,
+      });
+      signedDocumentHash = computeSha256Hex(canonical);
+    }
+
     projectRows.push({
       id,
       user_id: userId,
@@ -376,22 +444,163 @@ export function buildProjectInsertRows(
       client_name: p.client_name,
       client_email: p.client_email ?? null,
       summary: p.summary ?? null,
-      status: p.status ?? "draft",
-      total_amount: p.total_amount ?? 0,
-      currency: p.currency ?? "USD",
+      status,
+      total_amount: totalAmount,
+      currency,
       approved_by_name: p.approved_by_name ?? null,
       approved_at: p.approved_at ?? null,
       locked_at: p.locked_at ?? null,
-      signed_document_hash: p.signed_document_hash ?? null,
-      created_at: p.created_at ?? fallbackCreatedAt,
+      signed_document_hash: signedDocumentHash,
+      created_at: createdAt,
     });
 
-    scopeRows.push(...buildScopeInsertRows(id, spec.scope));
-    milestoneRows.push(...buildMilestoneInsertRows(id, spec.milestones));
-    changeOrderRows.push(...buildChangeOrderInsertRows(id, spec.changeOrders, fallbackCreatedAt));
+    scopeRows.push(...projScopeRows);
+    milestoneRows.push(...projMilestoneRows);
+    changeOrderRows.push(...projChangeOrderRows);
+
+    // Emit consistent audit_events for every sent/approved/completed seeded project.
+    if (status !== "draft") {
+      const sentAt = shiftIso(createdAt, 2 * HOUR);
+      const viewedAt =
+        p.approved_at && new Date(p.approved_at).getTime() > new Date(sentAt).getTime() + 4 * HOUR
+          ? shiftIso(p.approved_at, -3 * HOUR)
+          : shiftIso(sentAt, 6 * HOUR);
+
+      auditEventRows.push(
+        {
+          id: generateId(),
+          project_id: id,
+          event_type: "sent",
+          actor_name: demoAgencyName,
+          ip_hash: null,
+          user_agent: "ScopeDesk Demo Seed",
+          document_hash: null,
+          metadata: {
+            client_name: p.client_name,
+            total_amount: totalAmount,
+            currency,
+          },
+          created_at: sentAt,
+        },
+        {
+          id: generateId(),
+          project_id: id,
+          event_type: "viewed",
+          actor_name: p.approved_by_name ?? p.client_name,
+          ip_hash: null,
+          user_agent: "ScopeDesk Demo Seed",
+          document_hash: null,
+          metadata: {
+            day: viewedAt.slice(0, 10),
+          },
+          created_at: viewedAt,
+        },
+      );
+
+      if (isSigned && signedDocumentHash) {
+        auditEventRows.push({
+          id: generateId(),
+          project_id: id,
+          event_type: "approved",
+          actor_name: p.approved_by_name ?? p.client_name,
+          ip_hash: null,
+          user_agent: "ScopeDesk Demo Seed",
+          document_hash: signedDocumentHash,
+          metadata: {
+            total_amount: totalAmount,
+            currency,
+          },
+          created_at: p.approved_at ?? shiftIso(viewedAt, 3 * HOUR),
+        });
+      }
+
+      for (const co of projChangeOrderRows) {
+        auditEventRows.push({
+          id: generateId(),
+          project_id: id,
+          event_type: "change_quoted",
+          actor_name: demoAgencyName,
+          ip_hash: null,
+          user_agent: "ScopeDesk Demo Seed",
+          document_hash: null,
+          metadata: {
+            change_order_id: co.id,
+            title: co.title,
+            added_amount: co.added_amount,
+            added_days: co.added_days,
+            currency,
+            source: "agency_new",
+          },
+          created_at: co.created_at,
+        });
+
+        if (co.status === "approved" || co.status === "rejected") {
+          const coHash = computeSha256Hex(
+            buildCanonicalChangeOrderSnapshot({
+              orderId: co.id,
+              projectId: id,
+              title: co.title,
+              description: co.description,
+              addedAmount: co.added_amount,
+              addedDays: co.added_days,
+            }),
+          );
+          auditEventRows.push({
+            id: generateId(),
+            project_id: id,
+            event_type: co.status === "approved" ? "change_approved" : "change_rejected",
+            actor_name: co.approved_by_name ?? p.approved_by_name ?? p.client_name,
+            ip_hash: null,
+            user_agent: "ScopeDesk Demo Seed",
+            document_hash: coHash,
+            metadata: {
+              change_order_id: co.id,
+              title: co.title,
+              added_amount: co.added_amount,
+              added_days: co.added_days,
+              currency,
+            },
+            created_at: co.approved_at ?? shiftIso(co.created_at, 12 * HOUR),
+          });
+        }
+      }
+
+      if (status === "completed") {
+        const deliverables = projScopeRows.filter((s) => s.type === "deliverable");
+        const deliverablesDone = deliverables.filter((s) => s.is_completed).length;
+        const paidTotal = projMilestoneRows
+          .filter((m) => m.status === "paid")
+          .reduce((sum, m) => sum + Number(m.amount), 0);
+        const approvedExtras = projChangeOrderRows
+          .filter((c) => c.status === "approved")
+          .reduce((sum, c) => sum + Number(c.added_amount), 0);
+        const latestEventMs = Math.max(
+          new Date(p.approved_at ?? createdAt).getTime(),
+          ...projChangeOrderRows.map((c) => new Date(c.approved_at ?? c.created_at).getTime()),
+        );
+
+        auditEventRows.push({
+          id: generateId(),
+          project_id: id,
+          event_type: "completed",
+          actor_name: demoAgencyName,
+          ip_hash: null,
+          user_agent: "ScopeDesk Demo Seed",
+          document_hash: null,
+          metadata: {
+            deliverables_done: deliverablesDone,
+            deliverables_total: deliverables.length,
+            paid_amount: paidTotal,
+            contract_total: totalAmount + approvedExtras,
+            completed_with_override: false,
+          },
+          created_at: new Date(latestEventMs + 10 * DAY).toISOString(),
+        });
+      }
+    }
   }
 
-  return { projectRows, scopeRows, milestoneRows, changeOrderRows };
+  return { projectRows, scopeRows, milestoneRows, changeOrderRows, auditEventRows };
 }
 
 export function buildScopeInsertRows(projectId: string, items: SeedScope[]) {
@@ -423,8 +632,10 @@ export function buildChangeOrderInsertRows(
   projectId: string,
   changeOrders: SeedChangeOrder[],
   fallbackCreatedAt = new Date().toISOString(),
+  generateId?: () => string,
 ) {
-  return changeOrders.map((co) => ({
+  return changeOrders.map((co, idx) => ({
+    id: co.id ?? (generateId ? generateId() : `00000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}`),
     project_id: projectId,
     title: co.title,
     description: co.description ?? null,

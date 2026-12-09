@@ -37,7 +37,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, pluralize } from "@/lib/format";
 import { roundCurrency } from "@/lib/projects";
 import { STARTER_TEMPLATES, type StarterTemplate } from "@/lib/starter-templates";
 import {
@@ -192,6 +192,7 @@ export function ProposalForm({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [sendConfirmOpen, setSendConfirmOpen] = useState(false);
+  const [zeroTotalSaveOpen, setZeroTotalSaveOpen] = useState(false);
   const [pendingNavHref, setPendingNavHref] = useState<string | null>(null);
 
   const resolvedDefaultCurrency = SUPPORTED_CURRENCIES.includes(
@@ -465,6 +466,11 @@ export function ProposalForm({
       return;
     }
 
+    if (totalAmount <= 0) {
+      setZeroTotalSaveOpen(true);
+      return;
+    }
+
     executeSave(targetStatus, payload);
   }
 
@@ -475,6 +481,7 @@ export function ProposalForm({
     const payload = validatedPayload ?? validateClientPayload(targetStatus);
     if (!payload) {
       setSendConfirmOpen(false);
+      setZeroTotalSaveOpen(false);
       return;
     }
 
@@ -490,6 +497,7 @@ export function ProposalForm({
 
         if (!res.ok) {
           setSendConfirmOpen(false);
+          setZeroTotalSaveOpen(false);
           if (res.fieldErrors) {
             setFieldErrors(res.fieldErrors);
             focusFirstInvalidField(res.fieldErrors);
@@ -502,6 +510,7 @@ export function ProposalForm({
         }
 
         setSendConfirmOpen(false);
+        setZeroTotalSaveOpen(false);
         bypassUnsavedGuardRef.current = true;
         setSavedSnapshot(currentSnapshot);
         onDirtyChange?.(false);
@@ -606,14 +615,23 @@ export function ProposalForm({
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-zinc-500">
-                Milestone sum ({nonEmptyMilestonesCount}{" "}
-                {nonEmptyMilestonesCount === 1 ? "milestone" : "milestones"})
+                Milestone sum ({pluralize(nonEmptyMilestonesCount, "milestone")})
               </span>
               <span className="tabular font-semibold text-zinc-950">
                 {formatCurrency(totalAmount, currency)}
               </span>
             </div>
           </div>
+
+          {totalAmount <= 0 && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-950">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
+              <p>
+                This proposal has a <strong>{formatCurrency(0, currency)}</strong> total. Confirm
+                this is intentional before sending it to your client.
+              </p>
+            </div>
+          )}
 
           <DialogFooter>
             <Button
@@ -633,8 +651,48 @@ export function ProposalForm({
               ) : (
                 <>
                   <Send className="size-3.5" />
-                  Confirm &amp; Send
+                  {totalAmount <= 0 ? "Confirm & Send ($0)" : "Confirm & Send"}
                 </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirm Save Zero-Dollar Proposal Dialog */}
+      <Dialog open={zeroTotalSaveOpen} onOpenChange={setZeroTotalSaveOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="size-4 text-amber-600" />
+              Save proposal with {formatCurrency(0, currency)} total?
+            </DialogTitle>
+            <DialogDescription>
+              The payment milestones currently sum to {formatCurrency(0, currency)}. Review your
+              milestone amounts or confirm if a zero-fee proposal is intentional.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isPending}
+              onClick={() => setZeroTotalSaveOpen(false)}
+            >
+              Review milestones
+            </Button>
+            <Button
+              type="button"
+              disabled={isPending}
+              onClick={() => executeSave(draftSaveTarget)}
+            >
+              {isPending && submittingAs === draftSaveTarget ? (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" />
+                  Saving…
+                </>
+              ) : (
+                "Save anyway"
               )}
             </Button>
           </DialogFooter>

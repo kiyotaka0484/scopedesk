@@ -286,6 +286,86 @@ create trigger milestones_set_updated_at
 -- Scope-Creep Shield, part 2: once signed, scope & milestones are frozen.
 -- Owners may still tick deliverables complete, reorder items, and advance
 -- milestone payment status — but not rewrite what was agreed.
+--
+-- IMPORTANT: Dedicated per-table trigger functions prevent PostgreSQL PL/pgSQL
+-- from binding `scope_items`-only columns (description, type) when firing on
+-- `milestones` (which otherwise fails with SQLSTATE 42703: record "new" has no
+-- field "description"). `guard_locked_scope()` is kept with nested IF branches
+-- for backwards compatibility.
+create or replace function public.guard_locked_scope_items()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_project_id uuid;
+  v_locked_at  timestamptz;
+begin
+  if not public.is_end_user_request() then
+    return coalesce(new, old);
+  end if;
+
+  if tg_op = 'DELETE' and pg_trigger_depth() > 1 then
+    return old;
+  end if;
+
+  v_project_id := coalesce(new.project_id, old.project_id);
+  select p.locked_at into v_locked_at from public.projects p where p.id = v_project_id;
+
+  if not found or v_locked_at is null then
+    return coalesce(new, old);
+  end if;
+
+  if tg_op = 'UPDATE'
+     and new.project_id  = old.project_id
+     and new.title       is not distinct from old.title
+     and new.description is not distinct from old.description
+     and new.type        is not distinct from old.type then
+    return new; -- is_completed / sort_order changes are fine
+  end if;
+
+  raise exception 'This proposal is signed and locked. Use a change order instead.'
+    using errcode = 'insufficient_privilege';
+end;
+$$;
+
+create or replace function public.guard_locked_milestones()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_project_id uuid;
+  v_locked_at  timestamptz;
+begin
+  if not public.is_end_user_request() then
+    return coalesce(new, old);
+  end if;
+
+  if tg_op = 'DELETE' and pg_trigger_depth() > 1 then
+    return old;
+  end if;
+
+  v_project_id := coalesce(new.project_id, old.project_id);
+  select p.locked_at into v_locked_at from public.projects p where p.id = v_project_id;
+
+  if not found or v_locked_at is null then
+    return coalesce(new, old);
+  end if;
+
+  if tg_op = 'UPDATE'
+     and new.project_id = old.project_id
+     and new.title      is not distinct from old.title
+     and new.amount     is not distinct from old.amount
+     and new.due_date   is not distinct from old.due_date then
+    return new; -- status / sort_order changes are fine
+  end if;
+
+  raise exception 'This proposal is signed and locked. Use a change order instead.'
+    using errcode = 'insufficient_privilege';
+end;
+$$;
+
 create or replace function public.guard_locked_scope()
 returns trigger
 language plpgsql
@@ -313,17 +393,18 @@ begin
   end if;
 
   if tg_op = 'UPDATE' and new.project_id = old.project_id then
-    if tg_table_name = 'scope_items'
-       and new.title       is not distinct from old.title
-       and new.description is not distinct from old.description
-       and new.type        is not distinct from old.type then
-      return new; -- is_completed / sort_order changes are fine
-    end if;
-    if tg_table_name = 'milestones'
-       and new.title    is not distinct from old.title
-       and new.amount   is not distinct from old.amount
-       and new.due_date is not distinct from old.due_date then
-      return new; -- status / sort_order changes are fine
+    if tg_table_name = 'scope_items' then
+      if new.title       is not distinct from old.title
+         and new.description is not distinct from old.description
+         and new.type        is not distinct from old.type then
+        return new; -- is_completed / sort_order changes are fine
+      end if;
+    elsif tg_table_name = 'milestones' then
+      if new.title    is not distinct from old.title
+         and new.amount   is not distinct from old.amount
+         and new.due_date is not distinct from old.due_date then
+        return new; -- status / sort_order changes are fine
+      end if;
     end if;
   end if;
 
@@ -335,12 +416,12 @@ $$;
 drop trigger if exists scope_items_guard_locked on public.scope_items;
 create trigger scope_items_guard_locked
   before insert or update or delete on public.scope_items
-  for each row execute function public.guard_locked_scope();
+  for each row execute function public.guard_locked_scope_items();
 
 drop trigger if exists milestones_guard_locked on public.milestones;
 create trigger milestones_guard_locked
   before insert or update or delete on public.milestones
-  for each row execute function public.guard_locked_scope();
+  for each row execute function public.guard_locked_milestones();
 
 -- ---------------------------------------------------------------------------
 -- change_orders

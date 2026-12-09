@@ -23,7 +23,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, pluralize } from "@/lib/format";
 import { canCreateChangeOrder } from "@/lib/plans";
 import {
   createChangeOrderSchema,
@@ -37,12 +37,14 @@ export function CreateChangeOrderDialog({
   projectId,
   currency,
   disabled,
+  disabledReason,
   planTier = "free",
   existingChangeOrderCount = 0,
 }: {
   projectId: string;
   currency: string;
   disabled?: boolean;
+  disabledReason?: string;
   planTier?: PlanTier;
   existingChangeOrderCount?: number;
 }) {
@@ -132,14 +134,16 @@ export function CreateChangeOrderDialog({
   const previewAmount = Number(addedAmount);
   const previewDays = Number(addedDays);
 
+  const buttonTooltip = disabled
+    ? (disabledReason ?? "Change orders are unavailable for this project right now.")
+    : atLimit
+      ? "Free plan allows 1 change order per project — click to upgrade to Pro"
+      : "Create a priced change order";
+
   return (
     <>
       <span
-        title={
-          disabled
-            ? "Change orders unlock after the client signs the proposal"
-            : "Create a priced change order"
-        }
+        title={buttonTooltip}
         className={disabled ? "inline-flex cursor-not-allowed" : "inline-flex"}
       >
         <Button
@@ -300,8 +304,7 @@ export function CreateChangeOrderDialog({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-zinc-500">Timeline impact</span>
                   <span className="tabular font-semibold text-zinc-950">
-                    +{Number.isFinite(previewDays) ? previewDays : 0}{" "}
-                    {previewDays === 1 ? "day" : "days"}
+                    +{pluralize(Number.isFinite(previewDays) ? previewDays : 0, "day")}
                   </span>
                 </div>
               </div>
@@ -525,8 +528,7 @@ export function QuoteChangeOrderDialog({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-zinc-500">Added days</span>
                   <span className="tabular font-semibold text-zinc-950">
-                    +{Number.isFinite(previewDays) ? previewDays : 0}{" "}
-                    {previewDays === 1 ? "day" : "days"}
+                    +{pluralize(Number.isFinite(previewDays) ? previewDays : 0, "day")}
                   </span>
                 </div>
               </div>

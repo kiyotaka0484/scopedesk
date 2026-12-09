@@ -1,3 +1,4 @@
+import { pluralize } from "@/lib/format";
 import { roundCurrency } from "@/lib/projects";
 import type { DraftedScope } from "@/lib/validations";
 
@@ -254,7 +255,7 @@ export function extractDeadline(brief: string, nowMs = Date.now()): ExtractedDea
       const totalDays = weeks * 7;
       return {
         totalDays,
-        label: `${weeks} ${weeks === 1 ? "week" : "weeks"}`,
+        label: pluralize(weeks, "week"),
         finalDueDate: datePlusDays(nowMs, totalDays),
       };
     }
@@ -267,7 +268,7 @@ export function extractDeadline(brief: string, nowMs = Date.now()): ExtractedDea
       const totalDays = months * 30;
       return {
         totalDays,
-        label: `${months} ${months === 1 ? "month" : "months"}`,
+        label: pluralize(months, "month"),
         finalDueDate: datePlusDays(nowMs, totalDays),
       };
     }
@@ -568,11 +569,11 @@ export function draftScopeFallback(brief: string, nowMs = Date.now()): DraftedSc
   switch (signals.intent) {
     case "website": {
       const pages = signals.counts.pages;
-      const pageLabel = pages ? `${pages} ${pages === 1 ? "page" : "pages"}` : "core marketing pages";
+      const pageLabel = pages ? pluralize(pages, "page") : "core marketing pages";
       const budget = signals.budget ?? (pages ? Math.max(4500, pages * 1800) : 12000);
       const isRedesign = /\bredesign|refresh|rebuild\b/i.test(brief);
       const baseTitle = isRedesign ? "Website Redesign" : "Marketing Website Design & Build";
-      const title = pages ? `${baseTitle} (${pages} ${pages === 1 ? "Page" : "Pages"})` : baseTitle;
+      const title = pages ? `${baseTitle} (${pluralize(pages, "Page")})` : baseTitle;
 
       const deliverables = [
         {
@@ -694,10 +695,10 @@ export function draftScopeFallback(brief: string, nowMs = Date.now()): DraftedSc
 
     case "mobile_app": {
       const screens = signals.counts.screens;
-      const screenLabel = screens ? `${screens} ${screens === 1 ? "screen" : "screens"}` : "core mobile screens";
+      const screenLabel = screens ? pluralize(screens, "screen") : "core mobile screens";
       const budget = signals.budget ?? (screens ? Math.max(12000, screens * 1400) : 18000);
       const title = screens
-        ? `Mobile App Design & Build (${screens} ${screens === 1 ? "Screen" : "Screens"})`
+        ? `Mobile App Design & Build (${pluralize(screens, "Screen")})`
         : "Mobile App Design & Build";
 
       const deliverables = [
@@ -886,10 +887,10 @@ export function draftScopeFallback(brief: string, nowMs = Date.now()): DraftedSc
 
     case "video": {
       const videos = signals.counts.videos;
-      const videoLabel = videos ? `${videos} ${videos === 1 ? "video" : "videos"}` : "flagship video package";
+      const videoLabel = videos ? pluralize(videos, "video") : "flagship video package";
       const budget = signals.budget ?? (videos ? Math.max(4000, videos * 2500) : 7500);
       const title = videos
-        ? `Video Production & Editing (${videos} ${videos === 1 ? "Video" : "Videos"})`
+        ? `Video Production & Editing (${pluralize(videos, "Video")})`
         : "Brand & Product Video Production";
 
       const deliverables = [
@@ -944,15 +945,15 @@ export function draftScopeFallback(brief: string, nowMs = Date.now()): DraftedSc
       const pages = signals.counts.pages;
       const pieces = signals.counts.pieces;
       const countText = pages
-        ? `${pages} ${pages === 1 ? "page" : "pages"}`
+        ? pluralize(pages, "page")
         : pieces
-          ? `${pieces} content pieces`
+          ? pluralize(pieces, "content piece")
           : "core conversion assets";
       const budget = signals.budget ?? 4500;
       const title = pages
-        ? `Conversion Copywriting (${pages} ${pages === 1 ? "Page" : "Pages"})`
+        ? `Conversion Copywriting (${pluralize(pages, "Page")})`
         : pieces
-          ? `Copywriting & Content Package (${pieces} Pieces)`
+          ? `Copywriting & Content Package (${pluralize(pieces, "Piece")})`
           : "Conversion Copywriting & Brand Messaging";
 
       const deliverables = [

@@ -4,6 +4,7 @@ import { hashIpAddress } from "@/lib/audit-helpers";
 import { sendEmail } from "@/lib/email/send";
 import { renderScopeDeskEmail } from "@/lib/email/template";
 import { getAppUrl, getAuditSalt, getContactRecipientEmail } from "@/lib/env";
+import { getSiteConfig } from "@/lib/site-config";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { contactMessageSchema, fieldErrorsFrom } from "@/lib/validations";
@@ -78,28 +79,29 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const supportEmail = getContactRecipientEmail();
+  const site = getSiteConfig();
+  const supportEmail = getContactRecipientEmail() ?? site.supportEmail;
   if (supportEmail) {
     after(async () => {
       const { html, text } = renderScopeDeskEmail({
         preheader: `New contact message from ${name}: ${subject}`,
-        agencyName: "ScopeDesk Support",
+        agencyName: `${site.copyrightHolder} Support`,
         badge: "Contact Form",
         heading: subject,
-        intro: `${name} (${email}) submitted a message through the ScopeDesk contact form:\n\n${message}`,
+        intro: `${name} (${email}) submitted a message through the ${site.productName} contact form:\n\n${message}`,
         summaryRows: [
           { label: "From", value: `${name} <${email}>` },
           { label: "Message ID", value: inserted.id },
         ],
-        ctaLabel: "Open ScopeDesk",
+        ctaLabel: `Open ${site.productName}`,
         ctaUrl: getAppUrl(),
-        footerNote: "Reply directly to this email to respond to the sender.",
+        footerNote: `Reply directly to this email to respond to the sender.${site.supportEmail ? ` Support inbox: ${site.supportEmail}` : ""}`,
       });
 
       await sendEmail({
         to: supportEmail,
         replyTo: email,
-        subject: `[ScopeDesk Contact] ${subject}`,
+        subject: `[${site.productName} Contact] ${subject}`,
         html,
         text,
       });

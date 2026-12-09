@@ -1,4 +1,4 @@
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, pluralize } from "@/lib/format";
 import { roundCurrency } from "@/lib/projects";
 import type { AuditEventType, MilestoneStatus, ProjectStatus } from "@/types/database";
 
@@ -8,25 +8,58 @@ export const UNSIGNED_DELIVERABLE_REASON =
   "Deliverables cannot be marked complete until the client signs the proposal.";
 
 export const UNSIGNED_MILESTONE_PAID_REASON =
-  "Milestones cannot be marked Paid while the proposal is unsigned (draft or sent).";
+  "Milestones cannot be marked In progress or Paid while the proposal is unsigned (draft or sent).";
 
-/** Deliverables may only be completed once the proposal is signed (`approved` / `completed`). */
+export const COMPLETED_PROJECT_READONLY_REASON =
+  "Completed projects are read-only. Reopen the project to update deliverables or milestones.";
+
+export const COMPLETED_CHANGE_ORDER_REASON =
+  "This project is completed. Reopen the project to add new change orders.";
+
+export const UNSIGNED_CHANGE_ORDER_REASON =
+  "Change orders unlock after the client signs and locks the proposal.";
+
+/** Deliverables may only be completed while the signed proposal is active (`approved`). */
 export function canToggleDeliverable(projectStatus: ProjectStatus): StateRuleResult {
   if (projectStatus === "draft" || projectStatus === "sent") {
     return { ok: false, error: UNSIGNED_DELIVERABLE_REASON };
   }
+  if (projectStatus === "completed") {
+    return { ok: false, error: COMPLETED_PROJECT_READONLY_REASON };
+  }
   return { ok: true };
 }
 
-/** Milestones cannot be marked Paid while the project is still `draft` or `sent`. */
+/**
+ * Milestones cannot be marked In progress or Paid while `draft` or `sent`.
+ * Completed projects are read-only until reopened; `approved` projects allow
+ * all milestone status transitions (`pending` / `in_progress` / `paid`).
+ */
 export function canSetMilestoneStatus(
   projectStatus: ProjectStatus,
   nextStatus: MilestoneStatus,
 ): StateRuleResult {
-  if (nextStatus === "paid" && (projectStatus === "draft" || projectStatus === "sent")) {
+  if (projectStatus === "completed") {
+    return { ok: false, error: COMPLETED_PROJECT_READONLY_REASON };
+  }
+  if (
+    (nextStatus === "paid" || nextStatus === "in_progress") &&
+    (projectStatus === "draft" || projectStatus === "sent")
+  ) {
     return { ok: false, error: UNSIGNED_MILESTONE_PAID_REASON };
   }
   return { ok: true };
+}
+
+/** Returns the exact reason creating a new change order is disabled (or `{ ok: true }`). */
+export function canCreateProjectChangeOrder(projectStatus: ProjectStatus): StateRuleResult {
+  if (projectStatus === "approved") {
+    return { ok: true };
+  }
+  if (projectStatus === "completed") {
+    return { ok: false, error: COMPLETED_CHANGE_ORDER_REASON };
+  }
+  return { ok: false, error: UNSIGNED_CHANGE_ORDER_REASON };
 }
 
 export type ProjectCompletionEvaluation =
@@ -134,7 +167,7 @@ export function formatAuditEventForTimeline(event: {
       parts.push(`+${formatCurrency(addedAmount, currency)}`);
     }
     if (addedDays !== null && addedDays > 0) {
-      parts.push(`+${addedDays} ${addedDays === 1 ? "day" : "days"}`);
+      parts.push(`+${pluralize(addedDays, "day")}`);
     }
     detailLines.push(parts.join(" · "));
   }
