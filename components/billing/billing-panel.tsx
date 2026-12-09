@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import {
   AlertTriangle,
@@ -23,32 +24,18 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { formatDate } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import {
   FREE_MAX_ACTIVE_PROJECTS,
   FREE_MAX_CHANGE_ORDERS_PER_PROJECT,
+  FREE_PLAN_FEATURES,
   PRO_ANNUAL_MONTHLY_PRICE_USD,
   PRO_MONTHLY_PRICE_USD,
+  PRO_PLAN_FEATURES,
   isProPlan,
 } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 import type { PlanTier, SubscriptionStatus } from "@/types/database";
-
-const FREE_ITEMS = [
-  `Up to ${FREE_MAX_ACTIVE_PROJECTS} active projects`,
-  "Scope-Creep Shield (deliverables + exclusions)",
-  "Shareable Client Approval Portal",
-  "Timestamped electronic scope lock",
-  `${FREE_MAX_CHANGE_ORDERS_PER_PROJECT} change order per project`,
-];
-
-const PRO_ITEMS = [
-  "Unlimited active projects & archives",
-  "Unlimited priced change orders per project",
-  "Custom agency brand color on client portals",
-  "Milestone payment tracking & PDF export",
-  "AI Scope Drafter + priority support",
-];
 
 export function BillingPanel({
   planTier,
@@ -59,6 +46,8 @@ export function BillingPanel({
   subscriptionStatus,
   currentPeriodEnd,
   checkoutStatus,
+  selectedPlan,
+  initialAnnual = false,
 }: {
   planTier: PlanTier;
   activeProjectCount: number;
@@ -68,8 +57,11 @@ export function BillingPanel({
   subscriptionStatus?: SubscriptionStatus | null;
   currentPeriodEnd?: string | null;
   checkoutStatus?: "success" | "cancelled";
+  selectedPlan?: "pro";
+  initialAnnual?: boolean;
 }) {
-  const [annual, setAnnual] = useState(false);
+  const router = useRouter();
+  const [annual, setAnnual] = useState(initialAnnual);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [isSimulating, startSimulateTransition] = useTransition();
 
@@ -116,14 +108,31 @@ export function BillingPanel({
       }
       toast.success(
         targetTier === "pro"
-          ? "Demo Mode: Upgraded workspace to Pro."
-          : "Demo Mode: Switched workspace back to Free.",
+          ? "Demo workspace switched to Pro."
+          : "Demo workspace switched back to Free.",
       );
+      router.refresh();
     });
   }
 
   return (
     <div className="space-y-6">
+      {selectedPlan === "pro" && !isPro && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-4 py-3 text-sm text-indigo-950">
+          <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" />
+          <div>
+            <p className="font-semibold">ScopeDesk Pro preselected</p>
+            <p className="text-xs text-indigo-900">
+              {stripeConfigured
+                ? "Complete your Pro upgrade below to unlock unlimited active proposals, unlimited change orders, and custom portal branding."
+                : canSimulateDemoPlan
+                  ? "Use the Demo only simulation button below to preview Pro features inside this sandbox."
+                  : "Self-serve billing is currently turned off on this deployment. Contact your workspace administrator to enable Pro."}
+            </p>
+          </div>
+        </div>
+      )}
+
       {checkoutStatus === "success" && (
         <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-sm text-emerald-900">
           <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />
@@ -210,7 +219,7 @@ export function BillingPanel({
                   : `Free tier includes up to ${FREE_MAX_ACTIVE_PROJECTS} active projects and ${FREE_MAX_CHANGE_ORDERS_PER_PROJECT} change order per project.`}
                 {currentPeriodEnd && (
                   <span className="mt-1 block text-xs text-zinc-500">
-                    Current billing period ends {formatDate(currentPeriodEnd)}.
+                    Current billing period ends {formatDateTime(currentPeriodEnd)}.
                   </span>
                 )}
               </CardDescription>
@@ -274,29 +283,42 @@ export function BillingPanel({
         </CardContent>
       </Card>
 
-      {/* Demo Mode Upgrade Simulation (only inside demo sandbox when STRIPE_SECRET_KEY is absent) */}
+      {/* Billing disabled notice for non-demo workspaces */}
+      {!stripeConfigured && !isDemo && (
+        <Card className="border-zinc-200/90 bg-zinc-50/70 shadow-2xs">
+          <CardContent className="flex items-start gap-3 p-5">
+            <Info className="mt-0.5 size-4 shrink-0 text-zinc-500" />
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-zinc-950">
+                Billing is not enabled on this deployment
+              </p>
+              <p className="max-w-2xl text-xs leading-relaxed text-zinc-600">
+                Self-serve subscription upgrades are currently turned off for this workspace.
+                Contact your workspace administrator if you need a plan adjustment.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Demo Upgrade Simulation (demo sandbox only when Stripe is disabled) */}
       {canSimulateDemoPlan && (
         <Card className="border-amber-200/80 bg-amber-50/40 shadow-2xs">
           <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <Sparkles className="size-4 text-amber-700" />
-                <p className="text-sm font-semibold text-zinc-950">
-                  Demo Mode: Simulate Pro Upgrade
-                </p>
+                <p className="text-sm font-semibold text-zinc-950">Simulate Pro upgrade</p>
                 <Badge
                   variant="outline"
                   className="border-amber-300 bg-white text-[10px] font-medium text-amber-800"
                 >
-                  Stripe keys absent
+                  Demo only
                 </Badge>
               </div>
               <p className="max-w-2xl text-xs leading-relaxed text-zinc-600">
-                <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[11px]">
-                  STRIPE_SECRET_KEY
-                </code>{" "}
-                is not configured in this environment. Toggle between Free and Pro right here to
-                test plan limits, custom branding, and unlimited change orders immediately.
+                Toggle between Free and Pro inside this temporary demo sandbox to test unlimited
+                projects, custom portal branding, and unlimited change orders.
               </p>
             </div>
 
@@ -311,12 +333,12 @@ export function BillingPanel({
               {isSimulating ? (
                 <>
                   <Loader2 className="size-3.5 animate-spin" />
-                  Updating plan...
+                  Updating plan…
                 </>
               ) : isPro ? (
                 "Switch Back to Free"
               ) : (
-                "Simulate Pro Upgrade"
+                "Simulate Pro upgrade"
               )}
             </Button>
           </CardContent>
@@ -389,7 +411,7 @@ export function BillingPanel({
 
               <CardContent className="pt-2">
                 <ul className="space-y-2.5 text-sm text-zinc-700">
-                  {FREE_ITEMS.map((item) => (
+                  {FREE_PLAN_FEATURES.map((item) => (
                     <li key={item} className="flex items-start gap-2">
                       <Check className="mt-0.5 size-4 shrink-0 text-emerald-600" />
                       <span>{item}</span>
@@ -412,7 +434,14 @@ export function BillingPanel({
                   disabled={isSimulating}
                   onClick={() => handleDemoSimulate("free")}
                 >
-                  Downgrade to Free (Demo Mode)
+                  {isSimulating ? (
+                    <>
+                      <Loader2 className="size-4 animate-spin" />
+                      Updating…
+                    </>
+                  ) : (
+                    "Switch to Free (Demo only)"
+                  )}
                 </Button>
               ) : stripeConfigured ? (
                 <Button
@@ -433,7 +462,14 @@ export function BillingPanel({
           </Card>
 
           {/* Pro */}
-          <Card className="flex flex-col justify-between border-primary/40 bg-white shadow-2xs ring-2 ring-primary/10">
+          <Card
+            className={cn(
+              "flex flex-col justify-between border-primary/40 bg-white shadow-2xs ring-2",
+              selectedPlan === "pro" && !isPro
+                ? "border-primary ring-primary/25"
+                : "ring-primary/10",
+            )}
+          >
             <div>
               <CardHeader>
                 <div className="flex items-center justify-between gap-2">
@@ -442,7 +478,11 @@ export function BillingPanel({
                     variant="outline"
                     className="border-indigo-200 bg-indigo-50 text-[11px] font-medium text-indigo-700"
                   >
-                    {isPro ? "Current plan" : "Recommended"}
+                    {isPro
+                      ? "Current plan"
+                      : selectedPlan === "pro"
+                        ? "Selected plan"
+                        : "Recommended"}
                   </Badge>
                 </div>
                 <CardDescription>
@@ -460,7 +500,7 @@ export function BillingPanel({
 
               <CardContent className="pt-2">
                 <ul className="space-y-2.5 text-sm text-zinc-700">
-                  {PRO_ITEMS.map((item) => (
+                  {PRO_PLAN_FEATURES.map((item) => (
                     <li key={item} className="flex items-start gap-2">
                       <Check className="mt-0.5 size-4 shrink-0 text-primary" />
                       <span>{item}</span>
@@ -491,11 +531,11 @@ export function BillingPanel({
                 </Button>
               ) : !canSimulateDemoPlan ? (
                 <Button type="button" variant="outline" className="w-full" disabled>
-                  {isPro ? "Active on Pro" : "Stripe billing not configured"}
+                  {isPro ? "Active on Pro" : "Billing not enabled"}
                 </Button>
               ) : isPro ? (
                 <Button type="button" variant="outline" className="w-full" disabled>
-                  Active on Pro (Demo Mode)
+                  Active on Pro (Demo only)
                 </Button>
               ) : (
                 <Button
@@ -507,10 +547,10 @@ export function BillingPanel({
                   {isSimulating ? (
                     <>
                       <Loader2 className="size-4 animate-spin" />
-                      Upgrading...
+                      Upgrading…
                     </>
                   ) : (
-                    "Simulate Pro Upgrade (Demo Mode)"
+                    "Simulate Pro upgrade (Demo only)"
                   )}
                 </Button>
               )}

@@ -430,7 +430,9 @@ create table if not exists public.audit_events (
                     'sent',
                     'viewed',
                     'approved',
+                    'completed',
                     'change_requested',
+                    'change_quoted',
                     'change_approved',
                     'change_rejected'
                   )
@@ -442,6 +444,23 @@ create table if not exists public.audit_events (
   metadata      jsonb not null default '{}'::jsonb,
   created_at    timestamptz not null default now()
 );
+
+alter table public.audit_events
+  drop constraint if exists audit_events_event_type_check;
+alter table public.audit_events
+  add constraint audit_events_event_type_check
+    check (
+      event_type in (
+        'sent',
+        'viewed',
+        'approved',
+        'completed',
+        'change_requested',
+        'change_quoted',
+        'change_approved',
+        'change_rejected'
+      )
+    );
 
 create index if not exists audit_events_project_created_idx
   on public.audit_events (project_id, created_at desc);
@@ -666,3 +685,153 @@ grant execute on function public.get_public_project(text) to anon, authenticated
 revoke all on function public.handle_new_user() from public, anon, authenticated;
 revoke all on function public.is_end_user_request() from public;
 grant execute on function public.is_end_user_request() to anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- Atomic change-order decision RPC (service_role only)
+-- ---------------------------------------------------------------------------
+-- Decides a pending agency change order in a single transaction. When approved,
+-- appends a matching pending milestone ("Change order: <title>") at the end of
+-- the payment schedule so sum(milestones) always matches the revised contract
+-- total.
+create or replace function public.decide_change_order_atomic(
+  p_project_id  uuid,
+  p_order_id    uuid,
+  p_decision    public.change_order_status,
+  p_signer_name text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_project         public.projects%rowtype;
+  v_order           public.change_orders%rowtype;
+  v_updated_order   public.change_orders%rowtype;
+  v_created_ms      public.milestones%rowtype;
+  v_next_sort_order integer;
+  v_now             timestamptz := now();
+begin
+  if p_decision not in ('approved', 'rejected') then
+    raise exception 'Decision must be approved or rejected'
+      using errcode = 'check_violation';
+  end if;
+
+  select * into v_project
+  from public.projects
+  where id = p_project_id
+  for share;
+
+  if not found or v_project.status <> 'approved' then
+    return jsonb_build_object(
+      'ok', false,
+      'status', 409,
+      'error', 'Change orders can only be decided on active, signed projects.'
+    );
+  end if;
+
+  select * into v_order
+  from public.change_orders
+  where id = p_order_id
+    and project_id = p_project_id
+  for update;
+
+  if not found then
+    return jsonb_build_object(
+      'ok', false,
+      'status', 404,
+      'error', 'Change order not found.'
+    );
+  end if;
+
+  if v_order.status <> 'pending' or v_order.requested_by <> 'agency' then
+    return jsonb_build_object(
+      'ok', false,
+      'status', 409,
+      'error', 'This change order is no longer awaiting a client decision.'
+    );
+  end if;
+
+  update public.change_orders
+  set status = p_decision,
+      approved_by_name = p_signer_name,
+      approved_at = v_now
+  where id = v_order.id
+  returning * into v_updated_order;
+
+  if p_decision = 'approved' then
+    select coalesce(max(m.sort_order), -1) + 1
+    into v_next_sort_order
+    from public.milestones m
+    where m.project_id = p_project_id;
+
+    insert into public.milestones (
+      project_id,
+      title,
+      amount,
+      due_date,
+      status,
+      sort_order
+    )
+    values (
+      p_project_id,
+      left('Change order: ' || v_updated_order.title, 200),
+      v_updated_order.added_amount,
+      null,
+      'pending',
+      v_next_sort_order
+    )
+    returning * into v_created_ms;
+  end if;
+
+  return jsonb_build_object(
+    'ok', true,
+    'change_order', jsonb_build_object(
+      'id', v_updated_order.id,
+      'title', v_updated_order.title,
+      'description', v_updated_order.description,
+      'added_amount', v_updated_order.added_amount,
+      'added_days', v_updated_order.added_days,
+      'status', v_updated_order.status,
+      'requested_by', v_updated_order.requested_by,
+      'requester_name', v_updated_order.requester_name,
+      'approved_by_name', v_updated_order.approved_by_name,
+      'approved_at', v_updated_order.approved_at,
+      'created_at', v_updated_order.created_at
+    ),
+    'milestone', case when p_decision = 'approved' then jsonb_build_object(
+      'id', v_created_ms.id,
+      'title', v_created_ms.title,
+      'amount', v_created_ms.amount,
+      'due_date', v_created_ms.due_date,
+      'status', v_created_ms.status,
+      'sort_order', v_created_ms.sort_order
+    ) else null end
+  );
+end;
+$$;
+
+revoke all on function public.decide_change_order_atomic(uuid, uuid, public.change_order_status, text) from public, anon, authenticated;
+grant execute on function public.decide_change_order_atomic(uuid, uuid, public.change_order_status, text) to service_role;
+
+-- ---------------------------------------------------------------------------
+-- contact_messages (public /contact form submissions — service_role only)
+-- ---------------------------------------------------------------------------
+create table if not exists public.contact_messages (
+  id         uuid primary key default gen_random_uuid(),
+  name       text not null check (char_length(name) between 1 and 120),
+  email      text not null check (email ~* '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
+  subject    text not null check (char_length(subject) between 1 and 200),
+  message    text not null check (char_length(message) between 10 and 5000),
+  ip_hash    text check (char_length(ip_hash) <= 128),
+  user_agent text check (char_length(user_agent) <= 500),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists contact_messages_created_at_idx
+  on public.contact_messages (created_at desc);
+
+alter table public.contact_messages enable row level security;
+
+revoke all on public.contact_messages from anon, authenticated;
+grant select, insert, update, delete on public.contact_messages to service_role;

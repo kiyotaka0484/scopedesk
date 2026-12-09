@@ -6,12 +6,15 @@ import {
   DEFAULT_BRAND_COLOR,
   FREE_MAX_ACTIVE_PROJECTS,
   FREE_MAX_CHANGE_ORDERS_PER_PROJECT,
+  FREE_PLAN_FEATURES,
   isProPlan,
   PRO_ANNUAL_MONTHLY_PRICE_USD,
   PRO_ANNUAL_TOTAL_CENTS,
   PRO_MONTHLY_PRICE_CENTS,
   PRO_MONTHLY_PRICE_USD,
+  PRO_PLAN_FEATURES,
 } from "@/lib/plans";
+import { STARTER_TEMPLATES } from "@/lib/starter-templates";
 
 describe("plans", () => {
   it("recognizes pro vs free/nullish tiers", () => {
@@ -45,5 +48,22 @@ describe("plans", () => {
     expect(PRO_MONTHLY_PRICE_CENTS).toBe(PRO_MONTHLY_PRICE_USD * 100);
     expect(PRO_ANNUAL_TOTAL_CENTS).toBe(PRO_ANNUAL_MONTHLY_PRICE_USD * 12 * 100);
     expect(DEFAULT_BRAND_COLOR).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(FREE_PLAN_FEATURES.length).toBeGreaterThanOrEqual(5);
+    expect(PRO_PLAN_FEATURES.length).toBeGreaterThanOrEqual(5);
+    for (const item of [...FREE_PLAN_FEATURES, ...PRO_PLAN_FEATURES]) {
+      expect(item.toLowerCase()).not.toContain("legally");
+      expect(item.toLowerCase()).not.toContain("binding");
+    }
+  });
+
+  it("ships 3 valid starter templates (Website, Branding, App MVP) with balanced milestones", () => {
+    expect(STARTER_TEMPLATES.map((t) => t.label)).toEqual(["Website", "Branding", "App MVP"]);
+    for (const tpl of STARTER_TEMPLATES) {
+      const draft = tpl.build();
+      expect(draft.deliverables.length).toBeGreaterThanOrEqual(3);
+      expect(draft.outOfScope.length).toBeGreaterThanOrEqual(3);
+      const sum = draft.milestones.reduce((acc, m) => acc + m.amount, 0);
+      expect(sum).toBe(tpl.suggestedTotal);
+    }
   });
 });

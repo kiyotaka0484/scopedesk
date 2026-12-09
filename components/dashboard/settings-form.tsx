@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Check, Loader2, Palette, Sparkles } from "lucide-react";
 import { toast } from "sonner";
@@ -40,6 +41,7 @@ export function SettingsForm({
     planTier: PlanTier;
   };
 }) {
+  const router = useRouter();
   const [fullName, setFullName] = useState(initial.fullName);
   const [agencyName, setAgencyName] = useState(initial.agencyName);
   const [currency, setCurrency] = useState(initial.currency);
@@ -54,12 +56,22 @@ export function SettingsForm({
     : DEFAULT_BRAND_COLOR;
   const previewTitle = agencyName.trim() || fullName.trim() || "Your Agency";
 
+  function clearFieldError(field: string) {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  }
+
   function handleSelectColor(nextColor: string) {
     if (!isPro && nextColor.toLowerCase() !== DEFAULT_BRAND_COLOR) {
       setUpgradeOpen(true);
       return;
     }
     setBrandColor(nextColor);
+    clearFieldError("brandColor");
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -81,6 +93,7 @@ export function SettingsForm({
         return;
       }
 
+      router.refresh();
       toast.success("Agency settings saved. Client portals updated.");
     });
   }
@@ -109,7 +122,10 @@ export function SettingsForm({
                 <Input
                   id="settings-full-name"
                   value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
+                  onChange={(e) => {
+                    setFullName(e.target.value);
+                    clearFieldError("fullName");
+                  }}
                   placeholder="Alex Rivera"
                   required
                   minLength={2}
@@ -126,7 +142,10 @@ export function SettingsForm({
                 <Input
                   id="settings-agency-name"
                   value={agencyName}
-                  onChange={(e) => setAgencyName(e.target.value)}
+                  onChange={(e) => {
+                    setAgencyName(e.target.value);
+                    clearFieldError("agencyName");
+                  }}
                   placeholder="Northstar Studio"
                   maxLength={120}
                   aria-invalid={Boolean(fieldErrors.agencyName)}
@@ -143,7 +162,10 @@ export function SettingsForm({
                 <select
                   id="settings-currency"
                   value={currency}
-                  onChange={(e) => setCurrency(e.target.value)}
+                  onChange={(e) => {
+                    setCurrency(e.target.value);
+                    clearFieldError("currency");
+                  }}
                   className="flex h-8 w-full rounded-lg border border-input bg-background px-2.5 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
                 >
                   {SUPPORTED_CURRENCIES.map((code) => (
@@ -187,12 +209,13 @@ export function SettingsForm({
               <div className="flex flex-wrap items-center gap-2">
                 {COLOR_SWATCHES.map((swatch) => {
                   const selected = brandColor.toLowerCase() === swatch.hex.toLowerCase();
+                  const lockedProSwatch = !isPro && swatch.hex.toLowerCase() !== DEFAULT_BRAND_COLOR;
                   return (
                     <button
                       key={swatch.hex}
                       type="button"
-                      title={swatch.name}
-                      aria-label={`Select ${swatch.name} (${swatch.hex})`}
+                      title={lockedProSwatch ? `${swatch.name} (Pro feature)` : swatch.name}
+                      aria-label={`Select ${swatch.name} (${swatch.hex})${lockedProSwatch ? " — Pro feature" : ""}`}
                       onClick={() => handleSelectColor(swatch.hex)}
                       className={cn(
                         "flex size-8 items-center justify-center rounded-lg border transition-transform hover:scale-105",

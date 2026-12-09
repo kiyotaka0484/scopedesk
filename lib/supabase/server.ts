@@ -3,6 +3,7 @@ import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { io } from "next/cache";
 import { cookies } from "next/headers";
+import { cache } from "react";
 
 import { requireSupabasePublicEnv } from "@/lib/env";
 import type { Database } from "@/types/database";
@@ -39,11 +40,35 @@ export async function createClient() {
   });
 }
 
-/** Returns the authenticated user (verified with the Auth server) or null. */
-export async function getCurrentUser() {
+/**
+ * Request-memoized authenticated user lookup (verified with the Auth server).
+ * Deduplicates `auth.getUser()` across layout and page Suspense boundaries
+ * within the same render pass.
+ */
+export const getCurrentUser = cache(async () => {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   return user;
-}
+});
+
+/**
+ * Request-memoized profile lookup for the authenticated user.
+ * Deduplicates `profiles` queries across DashboardLayout, banners, and pages.
+ */
+export const getCurrentProfile = cache(async () => {
+  const user = await getCurrentUser();
+  if (!user) return null;
+
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("profiles")
+    .select(
+      "id, full_name, agency_name, brand_color, currency, plan_tier, stripe_customer_id, subscription_status, current_period_end, is_demo",
+    )
+    .eq("id", user.id)
+    .maybeSingle();
+
+  return data;
+});

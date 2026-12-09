@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
+import BillingLoading from "@/app/dashboard/billing/loading";
 import { BillingPanel } from "@/components/billing/billing-panel";
 import { isStripeConfigured, isSupabaseConfigured } from "@/lib/env";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, getCurrentProfile, getCurrentUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
   title: "Billing & Plan",
@@ -12,29 +13,34 @@ export const metadata: Metadata = {
 
 type SearchParams = Promise<{
   checkout?: string | string[];
+  plan?: string | string[];
+  cycle?: string | string[];
 }>;
+
+function firstParam(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
+}
 
 async function BillingContent({ searchParams }: { searchParams: SearchParams }) {
   if (!isSupabaseConfigured()) redirect("/login");
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
+  const [user, supabase, params] = await Promise.all([
+    getCurrentUser(),
+    createClient(),
+    searchParams,
+  ]);
   if (!user) redirect("/login");
 
-  const params = await searchParams;
-  const rawCheckout = Array.isArray(params.checkout) ? params.checkout[0] : params.checkout;
+  const rawCheckout = firstParam(params.checkout);
+  const rawPlan = firstParam(params.plan);
+  const rawCycle = firstParam(params.cycle);
   const checkoutStatus =
     rawCheckout === "success" || rawCheckout === "cancelled" ? rawCheckout : undefined;
+  const selectedPlan = rawPlan === "pro" ? "pro" : undefined;
+  const initialAnnual = rawCycle === "annual";
 
-  const [{ data: profile }, { count: activeProjectCount }] = await Promise.all([
-    supabase
-      .from("profiles")
-      .select("plan_tier, stripe_customer_id, subscription_status, current_period_end, is_demo")
-      .eq("id", user.id)
-      .maybeSingle(),
+  const [profile, { count: activeProjectCount }] = await Promise.all([
+    getCurrentProfile(),
     supabase
       .from("projects")
       .select("id", { count: "exact", head: true })
@@ -62,30 +68,16 @@ async function BillingContent({ searchParams }: { searchParams: SearchParams }) 
         subscriptionStatus={profile?.subscription_status ?? null}
         currentPeriodEnd={profile?.current_period_end ?? null}
         checkoutStatus={checkoutStatus}
+        selectedPlan={selectedPlan}
+        initialAnnual={initialAnnual}
       />
-    </div>
-  );
-}
-
-function BillingSkeleton() {
-  return (
-    <div className="space-y-6">
-      <div className="space-y-2">
-        <div className="h-7 w-52 animate-pulse rounded bg-zinc-200/70" />
-        <div className="h-4 w-80 animate-pulse rounded bg-zinc-100" />
-      </div>
-      <div className="h-44 animate-pulse rounded-xl border border-zinc-200 bg-white" />
-      <div className="grid gap-6 md:grid-cols-2">
-        <div className="h-80 animate-pulse rounded-xl border border-zinc-200 bg-white" />
-        <div className="h-80 animate-pulse rounded-xl border border-zinc-200 bg-white" />
-      </div>
     </div>
   );
 }
 
 export default function BillingPage({ searchParams }: { searchParams: SearchParams }) {
   return (
-    <Suspense fallback={<BillingSkeleton />}>
+    <Suspense fallback={<BillingLoading />}>
       <BillingContent searchParams={searchParams} />
     </Suspense>
   );

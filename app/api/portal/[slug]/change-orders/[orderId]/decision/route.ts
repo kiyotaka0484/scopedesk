@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { after, NextResponse, type NextRequest } from "next/server";
 
 import { recordAuditEvent } from "@/lib/audit";
@@ -15,6 +16,19 @@ import {
   publicSlugSchema,
   uuidSchema,
 } from "@/lib/validations";
+import type { PublicProject } from "@/types/portal";
+
+type AtomicDecisionRpcResult =
+  | {
+      ok: true;
+      change_order: PublicProject["change_orders"][number];
+      milestone: PublicProject["milestones"][number] | null;
+    }
+  | {
+      ok: false;
+      status?: number;
+      error?: string;
+    };
 
 export async function POST(
   request: NextRequest,
@@ -70,7 +84,7 @@ export async function POST(
 
   const { data: project, error: lookupError } = await admin
     .from("projects")
-    .select("id, status")
+    .select("id, status, currency")
     .eq("public_slug", parsedSlug.data)
     .maybeSingle();
 
@@ -111,34 +125,36 @@ export async function POST(
     }),
   );
 
-  const now = new Date().toISOString();
-  const { data: updated, error: updateError } = await admin
-    .from("change_orders")
-    .update({
-      status: parsedBody.data.decision,
-      approved_by_name: parsedBody.data.signerName,
-      approved_at: now,
-    })
-    .eq("id", parsedOrderId.data)
-    .eq("project_id", project.id)
-    .eq("status", "pending")
-    .eq("requested_by", "agency")
-    .select(
-      "id, title, description, added_amount, added_days, status, requested_by, requester_name, approved_by_name, approved_at, created_at",
-    )
-    .maybeSingle();
+  // Atomically update the change order and (when approved) append the matching
+  // pending milestone inside a single Postgres transaction via service_role RPC.
+  const { data: rpcRaw, error: rpcError } = await admin.rpc("decide_change_order_atomic", {
+    p_project_id: project.id,
+    p_order_id: parsedOrderId.data,
+    p_decision: parsedBody.data.decision,
+    p_signer_name: parsedBody.data.signerName,
+  });
 
-  if (updateError) {
-    console.error("[portal:co-decision:update]", updateError);
-    return NextResponse.json({ ok: false, error: "Could not record your decision." }, { status: 500 });
-  }
-
-  if (!updated) {
+  if (rpcError || !rpcRaw || typeof rpcRaw !== "object" || Array.isArray(rpcRaw)) {
+    console.error("[portal:co-decision:rpc]", rpcError);
     return NextResponse.json(
-      { ok: false, error: "This change order is no longer awaiting a client decision." },
-      { status: 409 },
+      { ok: false, error: "Could not record your decision." },
+      { status: 500 },
     );
   }
+
+  const rpcResult = rpcRaw as unknown as AtomicDecisionRpcResult;
+  if (!rpcResult.ok) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: rpcResult.error ?? "This change order is no longer awaiting a client decision.",
+      },
+      { status: rpcResult.status ?? 409 },
+    );
+  }
+
+  const updated = rpcResult.change_order;
+  const createdMilestone = rpcResult.milestone ?? null;
 
   const eventType =
     parsedBody.data.decision === "approved" ? "change_approved" : "change_rejected";
@@ -155,8 +171,14 @@ export async function POST(
       title: updated.title,
       added_amount: Number(updated.added_amount),
       added_days: updated.added_days,
+      currency: project.currency,
+      ...(createdMilestone ? { milestone_title: createdMilestone.title } : {}),
     },
   });
+
+  revalidatePath("/dashboard");
+  revalidatePath(`/dashboard/projects/${project.id}`);
+  revalidatePath(`/p/${parsedSlug.data}`);
 
   after(async () => {
     await notifyAgencyOwner(admin, project.id, {
@@ -171,10 +193,11 @@ export async function POST(
   return NextResponse.json({
     ok: true,
     data: updated,
+    milestone: createdMilestone,
     signatureEvent,
     message:
       parsedBody.data.decision === "approved"
-        ? "Change order approved and added to contract total."
+        ? "Change order approved and added to the contract total and payment schedule."
         : "Change order declined.",
   });
 }

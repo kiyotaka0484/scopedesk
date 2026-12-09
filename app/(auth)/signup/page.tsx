@@ -18,7 +18,23 @@ export const metadata: Metadata = {
   title: "Create account",
 };
 
-async function SignupCard() {
+type SearchParams = Promise<{
+  plan?: string | string[];
+  cycle?: string | string[];
+}>;
+
+function firstParam(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+async function SignupCard({ searchParams }: { searchParams: SearchParams }) {
+  const params = await searchParams;
+  const rawPlan = firstParam(params.plan);
+  const rawCycle = firstParam(params.cycle);
+  const selectedPlan = rawPlan === "pro" ? "pro" : undefined;
+  const selectedCycle =
+    rawCycle === "annual" || rawCycle === "monthly" ? rawCycle : undefined;
+
   const supabaseReady = isSupabaseConfigured();
   const demoEnabled = isDemoEnabled();
 
@@ -29,7 +45,9 @@ async function SignupCard() {
           Create your agency workspace
         </CardTitle>
         <CardDescription className="text-zinc-600">
-          Start free with up to 3 active proposals and scope-creep protection.
+          {selectedPlan === "pro"
+            ? "Create your account to activate ScopeDesk Pro with unlimited projects and custom branding."
+            : "Start free with up to 3 active proposals and scope-creep protection."}
         </CardDescription>
       </CardHeader>
 
@@ -39,21 +57,21 @@ async function SignupCard() {
             <div className="flex items-start gap-2">
               <Info className="mt-0.5 size-4 shrink-0 text-amber-600" />
               <div>
-                <p className="font-medium">Supabase environment variables required</p>
+                <p className="font-medium">Workspace setup incomplete</p>
                 <p className="mt-0.5 text-amber-800">
-                  Copy <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">.env.example</code>{" "}
-                  to <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">.env.local</code>{" "}
-                  and apply{" "}
-                  <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">
-                    supabase/schema.sql
-                  </code>
-                  .
+                  Authentication and database connections are not configured on this deployment yet.
+                  Please contact the workspace administrator.
                 </p>
               </div>
             </div>
           </div>
         )}
-        <SignupForm demoEnabled={demoEnabled} supabaseReady={supabaseReady} />
+        <SignupForm
+          demoEnabled={demoEnabled}
+          supabaseReady={supabaseReady}
+          selectedPlan={selectedPlan}
+          selectedCycle={selectedCycle}
+        />
       </CardContent>
 
       <CardFooter className="justify-center border-t border-zinc-100 bg-zinc-50/60 py-3.5 text-xs text-zinc-600">
@@ -66,10 +84,26 @@ async function SignupCard() {
   );
 }
 
-export default function SignupPage() {
+function SignupSkeleton() {
   return (
-    <Suspense>
-      <SignupCard />
+    <Card className="border-zinc-200/90 bg-white shadow-xs">
+      <CardHeader>
+        <div className="h-6 w-52 animate-pulse rounded bg-zinc-100" />
+        <div className="mt-1 h-4 w-72 animate-pulse rounded bg-zinc-100" />
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="h-9 w-full animate-pulse rounded-lg bg-zinc-100" />
+        <div className="h-9 w-full animate-pulse rounded-lg bg-zinc-100" />
+        <div className="h-9 w-full animate-pulse rounded-lg bg-zinc-100" />
+      </CardContent>
+    </Card>
+  );
+}
+
+export default function SignupPage({ searchParams }: { searchParams: SearchParams }) {
+  return (
+    <Suspense fallback={<SignupSkeleton />}>
+      <SignupCard searchParams={searchParams} />
     </Suspense>
   );
 }

@@ -4,10 +4,11 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { ArrowLeft } from "lucide-react";
 
+import NewProposalLoading from "@/app/dashboard/projects/new/loading";
 import { ProposalForm } from "@/components/projects/proposal-form";
 import { isSupabaseConfigured } from "@/lib/env";
 import { canCreateActiveProject } from "@/lib/plans";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, getCurrentProfile, getCurrentUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
   title: "New Proposal",
@@ -16,19 +17,11 @@ export const metadata: Metadata = {
 async function NewProposalContent() {
   if (!isSupabaseConfigured()) redirect("/login");
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
+  const [user, supabase] = await Promise.all([getCurrentUser(), createClient()]);
   if (!user) redirect("/login");
 
-  const [{ data: profile }, { count: activeCount }] = await Promise.all([
-    supabase
-      .from("profiles")
-      .select("currency, plan_tier")
-      .eq("id", user.id)
-      .maybeSingle(),
+  const [profile, { count: activeCount }] = await Promise.all([
+    getCurrentProfile(),
     supabase
       .from("projects")
       .select("id", { count: "exact", head: true })
@@ -63,26 +56,15 @@ async function NewProposalContent() {
         mode="create"
         defaultCurrency={profile?.currency ?? "USD"}
         atProjectLimit={atProjectLimit}
+        isDemo={Boolean(profile?.is_demo)}
       />
-    </div>
-  );
-}
-
-function NewProposalSkeleton() {
-  return (
-    <div className="space-y-6">
-      <div className="space-y-2">
-        <div className="h-4 w-32 animate-pulse rounded bg-zinc-100" />
-        <div className="h-7 w-56 animate-pulse rounded bg-zinc-200/70" />
-      </div>
-      <div className="h-96 animate-pulse rounded-xl border border-zinc-200 bg-white" />
     </div>
   );
 }
 
 export default function NewProposalPage() {
   return (
-    <Suspense fallback={<NewProposalSkeleton />}>
+    <Suspense fallback={<NewProposalLoading />}>
       <NewProposalContent />
     </Suspense>
   );

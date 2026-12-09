@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { after } from "next/server";
 import { Suspense } from "react";
 
+import { SiteFooter } from "@/components/layout/site-footer";
 import { ClientPortal } from "@/components/portal/client-portal";
 import { recordDailyViewedEvent } from "@/lib/audit";
 import { isSupabaseConfigured } from "@/lib/env";
@@ -51,7 +52,12 @@ async function PortalContent({ params }: { params: Promise<{ slug: string }> }) 
     });
   });
 
-  return <ClientPortal initialData={publicData} />;
+  return (
+    <div className="flex min-h-screen flex-col">
+      <ClientPortal initialData={publicData} />
+      <SiteFooter showAuthLinks={false} maxWidthClass="max-w-4xl" className="no-print" />
+    </div>
+  );
 }
 
 function PortalSkeleton() {

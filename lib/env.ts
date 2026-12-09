@@ -134,6 +134,17 @@ export function getResendConfig(): { apiKey: string; from: string } | null {
   return { apiKey, from };
 }
 
+/** Optional recipient for /contact submissions; falls back to the address in EMAIL_FROM. */
+export function getContactRecipientEmail(): string | null {
+  const explicit = process.env.CONTACT_EMAIL?.trim() ?? "";
+  if (explicit && explicit !== "support@yourdomain.com") return explicit;
+
+  const resend = getResendConfig();
+  if (!resend) return null;
+  const angleMatch = resend.from.match(/<([^>]+)>/);
+  return (angleMatch?.[1] ?? resend.from).trim() || null;
+}
+
 export function getAuditSalt(): string {
   const salt = process.env.AUDIT_SALT?.trim();
   if (salt && salt !== "replace-with-random-audit-salt") return salt;

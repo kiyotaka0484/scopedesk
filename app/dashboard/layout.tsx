@@ -5,28 +5,19 @@ import { AlertTriangle } from "lucide-react";
 
 import { Logo } from "@/components/brand/logo";
 import { DemoSandboxBanner } from "@/components/dashboard/demo-sandbox-banner";
+import { FocusRefresher } from "@/components/dashboard/focus-refresher";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
 import { DashboardNavLinks } from "@/components/dashboard/nav-links";
 import { UserMenu } from "@/components/dashboard/user-menu";
 import { Badge } from "@/components/ui/badge";
 import { isSupabaseConfigured } from "@/lib/env";
-import { createClient } from "@/lib/supabase/server";
+import { getCurrentProfile, getCurrentUser } from "@/lib/supabase/server";
 
 async function DashboardNavRight() {
   if (!isSupabaseConfigured()) redirect("/login");
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
+  const [user, profile] = await Promise.all([getCurrentUser(), getCurrentProfile()]);
   if (!user) redirect("/login");
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("full_name, agency_name, plan_tier, is_demo")
-    .eq("id", user.id)
-    .maybeSingle();
 
   const isDemo = Boolean(profile?.is_demo);
 
@@ -54,19 +45,7 @@ async function DashboardNavRight() {
 async function DemoSandboxBannerSlot() {
   if (!isSupabaseConfigured()) return null;
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) return null;
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("is_demo, subscription_status")
-    .eq("id", user.id)
-    .maybeSingle();
-
+  const profile = await getCurrentProfile();
   if (!profile?.is_demo && profile?.subscription_status !== "past_due") return null;
 
   return (
@@ -123,6 +102,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </Suspense>
         </div>
       </header>
+
+      <FocusRefresher />
 
       <Suspense fallback={null}>
         <DemoSandboxBannerSlot />

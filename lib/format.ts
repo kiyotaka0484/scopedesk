@@ -30,28 +30,35 @@ const dateFormatter = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
   year: "numeric",
+  timeZone: "UTC",
 });
 
-const dateTimeFormatter = new Intl.DateTimeFormat("en-US", {
+const dateTimeUtcFormatter = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
   year: "numeric",
-  hour: "numeric",
+  hour: "2-digit",
   minute: "2-digit",
-  timeZoneName: "short",
+  hour12: false,
+  timeZone: "UTC",
 });
 
-/** Formats an ISO timestamp or a `YYYY-MM-DD` date (treated as a calendar date). */
+/** Formats an ISO timestamp or a `YYYY-MM-DD` date strictly in UTC. */
 export function formatDate(value: string | null | undefined) {
   if (!value) return "—";
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T12:00:00`) : new Date(value);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T12:00:00Z`) : new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : dateFormatter.format(date);
 }
 
+/**
+ * Formats an ISO timestamp consistently in UTC with an explicit `UTC` label,
+ * e.g. `Dec 9, 2026, 09:45 UTC`.
+ */
 export function formatDateTime(value: string | null | undefined) {
   if (!value) return "—";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : dateTimeFormatter.format(date);
+  if (Number.isNaN(date.getTime())) return "—";
+  return `${dateTimeUtcFormatter.format(date)} UTC`;
 }
 
 /** Formats an ISO timestamp strictly in UTC, e.g. `2026-12-09 09:45:12 UTC`. */

@@ -55,12 +55,16 @@ export async function provisionDemoLogin(admin: AdminClient) {
   const userId = created.user.id;
 
   try {
-    await seedDemoWorkspace(admin, userId);
+    // Seed the workspace and mint the one-time login link in parallel.
+    const [, linkRes] = await Promise.all([
+      seedDemoWorkspace(admin, userId),
+      admin.auth.admin.generateLink({
+        type: "magiclink",
+        email,
+      }),
+    ]);
 
-    const { data, error } = await admin.auth.admin.generateLink({
-      type: "magiclink",
-      email,
-    });
+    const { data, error } = linkRes;
     if (error || !data.properties?.hashed_token) {
       throw new Error(`Could not start a demo session: ${error?.message ?? "missing token"}`);
     }

@@ -288,6 +288,12 @@ export function buildDemoProjects(nowMs = Date.now()): SeedProject[] {
       milestones: [
         { title: "Sprint deposit (50%)", amount: 4800, due_date: dateFromNow(-47), status: "paid" },
         { title: "Final readout (50%)", amount: 4800, due_date: dateFromNow(-26), status: "paid" },
+        {
+          title: "Change order: Additional usability testing round",
+          amount: 1200,
+          due_date: dateFromNow(-20),
+          status: "paid",
+        },
       ],
       changeOrders: [
         {
@@ -318,6 +324,74 @@ export function buildDemoProjects(nowMs = Date.now()): SeedProject[] {
       ],
     },
   ];
+}
+
+export type SeedProjectInsertRow = {
+  id: string;
+  user_id: string;
+  public_slug: string;
+  title: string;
+  client_name: string;
+  client_email: string | null;
+  summary: string | null;
+  status: "draft" | "sent" | "approved" | "completed";
+  total_amount: number;
+  currency: string;
+  approved_by_name: string | null;
+  approved_at: string | null;
+  locked_at: string | null;
+  signed_document_hash: string | null;
+  created_at: string;
+};
+
+/**
+ * Normalizes every project row to the exact same key set so a single bulk
+ * PostgREST insert into `projects` never pads omitted columns with NULL.
+ */
+export function buildProjectInsertRows(
+  userId: string,
+  specs: SeedProject[],
+  generateSlug: (title: string) => string,
+  generateId: () => string,
+  fallbackCreatedAt = new Date().toISOString(),
+): {
+  projectRows: SeedProjectInsertRow[];
+  scopeRows: ReturnType<typeof buildScopeInsertRows>;
+  milestoneRows: ReturnType<typeof buildMilestoneInsertRows>;
+  changeOrderRows: ReturnType<typeof buildChangeOrderInsertRows>;
+} {
+  const projectRows: SeedProjectInsertRow[] = [];
+  const scopeRows: ReturnType<typeof buildScopeInsertRows> = [];
+  const milestoneRows: ReturnType<typeof buildMilestoneInsertRows> = [];
+  const changeOrderRows: ReturnType<typeof buildChangeOrderInsertRows> = [];
+
+  for (const spec of specs) {
+    const id = generateId();
+    const p = spec.project;
+    projectRows.push({
+      id,
+      user_id: userId,
+      public_slug: generateSlug(p.title),
+      title: p.title,
+      client_name: p.client_name,
+      client_email: p.client_email ?? null,
+      summary: p.summary ?? null,
+      status: p.status ?? "draft",
+      total_amount: p.total_amount ?? 0,
+      currency: p.currency ?? "USD",
+      approved_by_name: p.approved_by_name ?? null,
+      approved_at: p.approved_at ?? null,
+      locked_at: p.locked_at ?? null,
+      signed_document_hash: p.signed_document_hash ?? null,
+      created_at: p.created_at ?? fallbackCreatedAt,
+    });
+
+    scopeRows.push(...buildScopeInsertRows(id, spec.scope));
+    milestoneRows.push(...buildMilestoneInsertRows(id, spec.milestones));
+    changeOrderRows.push(...buildChangeOrderInsertRows(id, spec.changeOrders, fallbackCreatedAt));
+  }
+
+  return { projectRows, scopeRows, milestoneRows, changeOrderRows };
 }
 
 export function buildScopeInsertRows(projectId: string, items: SeedScope[]) {

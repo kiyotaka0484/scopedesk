@@ -25,7 +25,7 @@ import {
   isProPlan,
 } from "@/lib/plans";
 import { contractTotal } from "@/lib/projects";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, getCurrentProfile, getCurrentUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
   title: "Dashboard",
@@ -34,19 +34,11 @@ export const metadata: Metadata = {
 async function DashboardContent() {
   if (!isSupabaseConfigured()) redirect("/login");
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
+  const [user, supabase] = await Promise.all([getCurrentUser(), createClient()]);
   if (!user) redirect("/login");
 
-  const [{ data: profile }, { data: projects }] = await Promise.all([
-    supabase
-      .from("profiles")
-      .select("full_name, agency_name, currency, plan_tier, is_demo")
-      .eq("id", user.id)
-      .maybeSingle(),
+  const [profile, { data: projects }] = await Promise.all([
+    getCurrentProfile(),
     supabase
       .from("projects")
       .select("*, scope_items(*), milestones(*), change_orders(*)")
@@ -215,13 +207,6 @@ async function DashboardContent() {
 
       {/* Searchable & Filterable Projects List */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-zinc-900">
-            Client Proposals &amp; Projects{" "}
-            <span className="tabular ml-1 font-normal text-zinc-500">({list.length})</span>
-          </h2>
-        </div>
-
         <ProjectsList projects={list} atProjectLimit={atProjectLimit} />
       </section>
     </div>

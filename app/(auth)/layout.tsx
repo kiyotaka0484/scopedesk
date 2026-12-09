@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
 import { Logo } from "@/components/brand/logo";
+import { SiteFooter } from "@/components/layout/site-footer";
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -23,9 +24,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         <div className="w-full max-w-md">{children}</div>
       </main>
 
-      <footer className="py-6 text-center text-xs text-zinc-500">
-        ScopeDesk · Client proposals, scope protection &amp; approval portal
-      </footer>
+      <SiteFooter showAuthLinks={false} />
     </div>
   );
 }

@@ -83,12 +83,22 @@ test.describe("ScopeDesk public & E2E flows", () => {
     baseURL,
     context,
   }) => {
+    test.setTimeout(60_000);
     const origin = baseURL ?? "http://127.0.0.1:3005";
     const collectors = await attachIssueCollectors(page, origin);
 
-    const publicRoutes = ["/", "/login", "/signup"];
+    const publicRoutes = [
+      "/login",
+      "/signup",
+      "/forgot-password",
+      "/privacy",
+      "/terms",
+      "/contact",
+      "/sitemap",
+      "/",
+    ];
     for (const route of publicRoutes) {
-      const response = await page.goto(route, { waitUntil: "networkidle" });
+      const response = await page.goto(route, { waitUntil: "load" });
       expect(response?.status(), `${route} status`).toBe(200);
 
       const csp = response?.headers()["content-security-policy"] ?? "";
@@ -97,9 +107,13 @@ test.describe("ScopeDesk public & E2E flows", () => {
     }
 
     // Verify Next.js hydration works on interactive landing preview tabs under the CSP
-    await page.goto("/", { waitUntil: "networkidle" });
     await page.getByRole("tab", { name: /2\. client approval/i }).click();
     await expect(page.getByText(/electronic scope sign-off/i)).toBeVisible();
+    await expect(
+      page.getByText(/by typing your name you agree this is your electronic signature/i),
+    ).toBeVisible();
+    await expect(page.getByLabel(/client full name/i)).toHaveValue("");
+    await expect(page.getByRole("checkbox")).not.toBeChecked();
     await expect(
       page.getByRole("heading", { name: /send proposals that lock scope and kill unpaid extras/i }),
     ).toBeVisible();
@@ -162,7 +176,51 @@ test.describe("ScopeDesk public & E2E flows", () => {
     await expect(page.getByLabel(/work email/i)).toBeVisible();
     await expect(page.getByLabel(/password/i)).toBeVisible();
     await expect(page.getByRole("button", { name: /^sign in$/i })).toBeVisible();
+    await expect(page.getByRole("link", { name: /forgot password\?/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /enter demo workspace/i })).toBeVisible();
+  });
+
+  test("public legal, contact, sitemap, forgot-password, and signup?plan=pro flows render consistently", async ({
+    page,
+  }) => {
+    // Footer links & Pro pricing link on landing page
+    await page.goto("/");
+    const footer = page.locator("footer");
+    await expect(footer.getByRole("link", { name: /^privacy$/i })).toHaveAttribute("href", "/privacy");
+    await expect(footer.getByRole("link", { name: /^terms$/i })).toHaveAttribute("href", "/terms");
+    await expect(footer.getByRole("link", { name: /^contact$/i })).toHaveAttribute("href", "/contact");
+    await expect(footer.getByRole("link", { name: /^sitemap$/i })).toHaveAttribute("href", "/sitemap");
+    await expect(footer).toContainText(String(new Date().getFullYear()));
+
+    const proLink = page.getByRole("link", { name: /get started with pro/i });
+    await expect(proLink).toHaveAttribute("href", /^\/signup\?plan=pro/);
+    await proLink.click();
+    await page.waitForURL("**/signup?plan=pro*");
+    await expect(page.getByText(/scopedesk pro selected/i)).toBeVisible();
+    await expect(page.getByRole("checkbox")).not.toBeChecked();
+    await expect(page.getByRole("button", { name: /create account & continue to pro/i })).toBeDisabled();
+
+    // Forgot password & reset password pages
+    await page.goto("/forgot-password");
+    await expect(page.getByRole("button", { name: /send password reset link/i })).toBeVisible();
+    await page.goto("/reset-password");
+    await expect(page.getByText(/reset link expired or missing/i)).toBeVisible();
+
+    // Legal & contact templates
+    await page.goto("/privacy");
+    await expect(page.getByRole("heading", { name: /^privacy policy$/i })).toBeVisible();
+    await expect(page.getByText(/\[COMPANY NAME\]/).first()).toBeVisible();
+
+    await page.goto("/terms");
+    await expect(page.getByRole("heading", { name: /^terms of service$/i })).toBeVisible();
+    await expect(page.getByText(/electronic-signature & scope-lock disclaimer/i)).toBeVisible();
+
+    await page.goto("/contact");
+    await expect(page.getByRole("heading", { name: /^contact us$/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /send message/i })).toBeVisible();
+
+    await page.goto("/sitemap");
+    await expect(page.getByRole("heading", { name: /^sitemap$/i })).toBeVisible();
   });
 
   test("demo sandbox -> AI fallback draft -> send -> client sign -> locked -> change order approve", async ({
@@ -191,11 +249,12 @@ test.describe("ScopeDesk public & E2E flows", () => {
     await page.getByRole("button", { name: /generate structured scope/i }).click();
     await page.getByRole("button", { name: /apply to proposal/i }).click();
 
-    await page.getByRole("button", { name: /save as draft/i }).click();
+    await page.getByRole("button", { name: /^save$/i }).click();
     await page.waitForURL("**/dashboard/projects/*");
 
-    // Send to client (draft -> sent)
+    // Send to client (draft -> sent) with confirmation dialog
     await page.getByRole("button", { name: /send to client/i }).click();
+    await page.getByRole("button", { name: /confirm & send/i }).click();
     const portalLink = page.getByRole("link", { name: /open client portal/i });
     await expect(portalLink).toBeVisible();
     const portalHref = await portalLink.getAttribute("href");
@@ -224,7 +283,9 @@ test.describe("ScopeDesk public & E2E flows", () => {
       await page.getByRole("button", { name: /new change order/i }).click();
       await page.getByLabel(/change order title/i).fill("Add multilingual footer");
       await page.getByLabel(/added fee/i).fill("750");
-      await page.getByRole("button", { name: /create change order/i }).click();
+      await page.getByLabel(/timeline impact/i).fill("2");
+      await page.getByRole("button", { name: /review & publish quote/i }).click();
+      await page.getByRole("button", { name: /confirm & publish quote/i }).click();
       await expect(page.getByText("Add multilingual footer")).toBeVisible();
 
       // Client approves the change order in the portal

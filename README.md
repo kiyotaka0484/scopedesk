@@ -39,7 +39,7 @@ Follow this checklist to go from zip/clone to a live running SaaS locally:
   - PostgreSQL triggers (`guard_project_integrity`, `guard_locked_scope`) enforce scope freeze at the database layer after client sign-off.
 - **AI Scope Drafter (`/api/ai/draft-scope`)**
   - Paste any messy client email or Slack brief to generate structured deliverables, out-of-scope exclusions, and milestones via **Google Gemini** (`AI_PROVIDER=GEMINI`) or **OpenAI** (`AI_PROVIDER=OPENAI`).
-  - Automatically runs in deterministic **Demo Template Mode** (`lib/ai/fallback-drafter.ts`) when `AI_API_KEY` is omitted.
+  - Automatically falls back to the deterministic smart template engine (`lib/ai/fallback-drafter.ts`) when `AI_API_KEY` is omitted.
 - **Public Client Approval Portal (`/p/[slug]`)**
   - Zero-login, agency-branded portal (`robots: noindex`).
   - One-click **Approve & Lock Scope** electronic signature computing a canonical JSON SHA-256 hash (`signed_document_hash`).
@@ -82,10 +82,11 @@ Place screenshots in [`docs/screenshots/`](docs/screenshots/README.md) (`1440x90
 | `CRON_SECRET` | Prod Cron | Bearer secret authenticating `/api/cron/cleanup-demo` | Cleanup endpoint returns `503`; expired demo accounts are not purged automatically |
 | `ENABLE_DEMO_LOGIN` | Optional | Set `false` to hide the One-Click Demo button | Defaults to `true` (demo enabled) |
 | `AI_PROVIDER` | Optional | `OPENAI` or `GEMINI` for `/api/ai/draft-scope` | Defaults to `OPENAI` |
-| `AI_API_KEY` | Optional | API key for OpenAI or Gemini | Runs cleanly in deterministic Demo Template Mode (`fallback-drafter.ts`) |
-| `RESEND_API_KEY` | Optional | Resend API key for client/owner emails | `sendEmail()` returns `{ sent: false, reason: "not_configured" }`; UI shows **Copy link** toast fallback |
+| `AI_API_KEY` | Optional | API key for OpenAI or Gemini | Uses the deterministic smart template drafter (`fallback-drafter.ts`) |
+| `RESEND_API_KEY` | Optional | Resend API key for client/owner emails and `/contact` alerts | `sendEmail()` returns `{ sent: false, reason: "not_configured" }`; UI shows **Copy link** toast fallback |
 | `EMAIL_FROM` | Optional | Verified sender address (e.g. `ScopeDesk <notifications@yourdomain.com>`) | Email delivery stays disabled (same fallback as above) |
-| `STRIPE_SECRET_KEY` | Optional | Stripe secret key for Checkout & Billing Portal | Real users cannot check out; `is_demo` sandboxes can use Demo Mode Pro simulation |
+| `CONTACT_EMAIL` | Optional | Support inbox receiving `/contact` form submissions | Falls back to `EMAIL_FROM` when Resend is configured; messages are always stored in `contact_messages` |
+| `STRIPE_SECRET_KEY` | Optional | Stripe secret key for Checkout & Billing Portal | Normal workspaces show a neutral "Billing is not enabled on this deployment" notice; `is_demo` sandboxes can use the **Demo only** Pro upgrade simulation |
 | `STRIPE_WEBHOOK_SECRET` | Optional | Stripe webhook signing secret (`whsec_...`) | `/api/stripe/webhook` returns `503` until configured |
 | `STRIPE_PRO_PRICE_ID` / `STRIPE_PRO_ANNUAL_PRICE_ID` | Optional | Existing Stripe recurring Price IDs | Creates inline `$29/mo` and `$276/yr` subscription line items automatically |
 | `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Optional | Shared distributed rate limiter via Upstash Redis REST | Falls back to per-instance in-memory rate limiting (not shared across serverless instances or cold starts) |
@@ -94,7 +95,7 @@ Place screenshots in [`docs/screenshots/`](docs/screenshots/README.md) (`1440x90
 
 ## Database Setup Options
 
-1. **Single-file install (`supabase/schema.sql`)**: Copy and run [`supabase/schema.sql`](supabase/schema.sql) once in the Supabase SQL Editor. It is idempotent and creates all tables (`profiles`, `projects`, `scope_items`, `milestones`, `change_orders`, `audit_events`, `stripe_events`), enums, triggers, RLS policies, and `get_public_project`.
+1. **Single-file install (`supabase/schema.sql`)**: Copy and run [`supabase/schema.sql`](supabase/schema.sql) once in the Supabase SQL Editor. It is idempotent and creates all tables (`profiles`, `projects`, `scope_items`, `milestones`, `change_orders`, `audit_events`, `stripe_events`, `contact_messages`), enums, triggers, RLS policies, and `get_public_project`.
 2. **Supabase CLI migrations (`supabase/migrations/0001_init.sql` + `supabase/seed.sql`)**:
    - [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) mirrors `schema.sql` for `supabase db push` / `supabase migration`.
    - [`supabase/seed.sql`](supabase/seed.sql) optionally seeds 2 sample proposals into the first existing `public.profiles` workspace (or safely no-ops if no user exists yet).
@@ -114,6 +115,7 @@ npm run test:e2e     # Playwright E2E suite against `next start`
 npm run build        # Production Next.js build
 ```
 
+- **Vercel Function Region & Database Latency (Important for Production)**: In Vercel **Project Settings → Functions → Function Region**, select the region closest to your Supabase database region (for example, `iad1` for Supabase `us-east-1`, `sin1` for `ap-southeast-1`, or `fra1` for `eu-central-1`). Do **not** hardcode `"regions"` in `vercel.json` so buyers deploying to any region can align functions with their Supabase instance directly in the Vercel dashboard. Matching regions reduces per-query round-trip latency from ~150–250ms to ~15–40ms across dashboard loads, demo sign-in, and project duplication.
 - **Rate limiting note**: In production with multiple serverless instances, configure `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. Without them, `lib/rate-limit.ts` uses an in-memory map per instance.
 - **Playwright E2E note**: Public landing and login specs run against `next start` with zero external dependencies. The full demo -> AI fallback -> client signature -> change order spec automatically skips when live test Supabase credentials are absent.
 - **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` on every push and pull request.
@@ -152,7 +154,9 @@ npm run build        # Production Next.js build
 4. **Plans & Pricing**:
    - Adjust `FREE_MAX_ACTIVE_PROJECTS`, `FREE_MAX_CHANGE_ORDERS_PER_PROJECT`, `PRO_MONTHLY_PRICE_USD`, and `PRO_ANNUAL_MONTHLY_PRICE_USD` in [`lib/plans.ts`](lib/plans.ts), plus copy in [`components/landing/pricing-section.tsx`](components/landing/pricing-section.tsx) and [`components/billing/billing-panel.tsx`](components/billing/billing-panel.tsx).
 5. **Email Sender & Demo Mode**:
-   - Configure `RESEND_API_KEY` and `EMAIL_FROM` for your custom domain, and set `ENABLE_DEMO_LOGIN=false` if you want signup-only onboarding in production.
+   - Configure `RESEND_API_KEY`, `EMAIL_FROM`, and `CONTACT_EMAIL` for your custom domain, and set `ENABLE_DEMO_LOGIN=false` if you want signup-only onboarding in production.
+6. **Legal Pages (`/privacy`, `/terms`, `/contact`) — Template Review Required**:
+   - The included `/privacy`, `/terms`, and `/contact` pages are plain-language **templates** containing bracketed placeholders (`[COMPANY NAME]`, `[SUPPORT EMAIL]`, `[JURISDICTION]`, `[DATE]`). Before launching to real customers, replace every placeholder with your business details and **have a qualified lawyer review them** for your jurisdiction and business model.
 
 ---
 

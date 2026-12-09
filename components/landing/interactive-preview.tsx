@@ -38,8 +38,8 @@ const CHANGE_ORDER_AMOUNT = 1850;
 export function InteractivePreview() {
   const [deliverables, setDeliverables] = useState(INITIAL_DELIVERABLES);
   const [signedBy, setSignedBy] = useState<string | null>(null);
-  const [signerInput, setSignerInput] = useState("Maya Chen");
-  const [agreed, setAgreed] = useState(true);
+  const [signerInput, setSignerInput] = useState("");
+  const [agreed, setAgreed] = useState(false);
   const [coStatus, setCoStatus] = useState<ChangeOrderStatus>("pending");
   const [activeTab, setActiveTab] = useState("scope");
 
@@ -63,8 +63,8 @@ export function InteractivePreview() {
   function handleReset() {
     setDeliverables(INITIAL_DELIVERABLES);
     setSignedBy(null);
-    setSignerInput("Maya Chen");
-    setAgreed(true);
+    setSignerInput("");
+    setAgreed(false);
     setCoStatus("pending");
     setActiveTab("scope");
   }
@@ -236,16 +236,34 @@ export function InteractivePreview() {
                       id="preview-signer"
                       value={signerInput}
                       onChange={(e) => setSignerInput(e.target.value)}
+                      placeholder="e.g. Maya Chen"
                       className="h-9 bg-white"
                       required
                       minLength={2}
                     />
                   </div>
-                  <Button type="submit" disabled={!agreed || signerInput.trim().length < 2}>
-                    <Lock className="size-3.5" />
-                    Sign &amp; Lock Scope
-                  </Button>
+                  <span
+                    title={
+                      !agreed || signerInput.trim().length < 2
+                        ? "Type your full name and check the consent box below to sign"
+                        : undefined
+                    }
+                    className={
+                      !agreed || signerInput.trim().length < 2
+                        ? "inline-flex cursor-not-allowed"
+                        : "inline-flex"
+                    }
+                  >
+                    <Button type="submit" disabled={!agreed || signerInput.trim().length < 2}>
+                      <Lock className="size-3.5" />
+                      Sign &amp; Lock Scope
+                    </Button>
+                  </span>
                 </div>
+
+                <p className="text-[11px] text-zinc-500">
+                  By typing your name you agree this is your electronic signature.
+                </p>
 
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-600">
                   <Checkbox

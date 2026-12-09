@@ -26,7 +26,9 @@ export type AuditEventType =
   | "sent"
   | "viewed"
   | "approved"
+  | "completed"
   | "change_requested"
+  | "change_quoted"
   | "change_approved"
   | "change_rejected";
 
@@ -349,11 +351,53 @@ export type Database = {
         };
         Relationships: [];
       };
+      contact_messages: {
+        Row: {
+          id: string;
+          name: string;
+          email: string;
+          subject: string;
+          message: string;
+          ip_hash: string | null;
+          user_agent: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          name: string;
+          email: string;
+          subject: string;
+          message: string;
+          ip_hash?: string | null;
+          user_agent?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          name?: string;
+          email?: string;
+          subject?: string;
+          message?: string;
+          ip_hash?: string | null;
+          user_agent?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
     };
     Functions: {
+      decide_change_order_atomic: {
+        Args: {
+          p_project_id: string;
+          p_order_id: string;
+          p_decision: ChangeOrderStatus;
+          p_signer_name: string;
+        };
+        Returns: Json;
+      };
       get_public_project: {
         Args: { p_slug: string };
         Returns: Json;
@@ -393,3 +437,4 @@ export type Milestone = Tables<"milestones">;
 export type ChangeOrder = Tables<"change_orders">;
 export type AuditEvent = Tables<"audit_events">;
 export type StripeEvent = Tables<"stripe_events">;
+export type ContactMessage = Tables<"contact_messages">;

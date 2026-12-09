@@ -1,6 +1,7 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { randomUUID } from "node:crypto";
+import { revalidatePath, updateTag } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
@@ -16,13 +17,27 @@ import {
   FREE_MAX_CHANGE_ORDERS_PER_PROJECT,
   isProPlan,
 } from "@/lib/plans";
-import { generatePublicSlug } from "@/lib/projects";
+import {
+  canSetMilestoneStatus,
+  canToggleDeliverable,
+  evaluateProjectCompletion,
+} from "@/lib/project-rules";
+import {
+  contractTotal,
+  deliverableProgress,
+  generatePublicSlug,
+  paidAmount,
+  roundCurrency,
+} from "@/lib/projects";
+import { reconcileMilestones, reconcileScopeItems } from "@/lib/proposal-reconcile";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
+  changePasswordSchema,
   createChangeOrderSchema,
   fieldErrorsFrom,
+  indexedFieldErrorsFrom,
   profileSettingsSchema,
   proposalInputSchema,
   quoteChangeOrderSchema,
@@ -31,6 +46,7 @@ import {
   updateMilestoneStatusSchema,
   updateProjectStatusSchema,
   uuidSchema,
+  type ChangePasswordInput,
   type CreateChangeOrderInput,
   type FieldErrors,
   type ProfileSettingsInput,
@@ -63,8 +79,20 @@ async function requireAuthUser() {
   return { supabase, user };
 }
 
-function roundCurrency(value: number) {
-  return Math.round(value * 100) / 100;
+function invalidateWorkspace(
+  userId: string,
+  opts?: { projectId?: string; publicSlug?: string; includeLayout?: boolean },
+) {
+  updateTag(`workspace:${userId}`);
+  if (opts?.projectId) updateTag(`project:${opts.projectId}`);
+  if (opts?.publicSlug) updateTag(`portal:${opts.publicSlug}`);
+
+  if (opts?.includeLayout) {
+    revalidatePath("/dashboard", "layout");
+  }
+  revalidatePath("/dashboard");
+  if (opts?.projectId) revalidatePath(`/dashboard/projects/${opts.projectId}`);
+  if (opts?.publicSlug) revalidatePath(`/p/${opts.publicSlug}`);
 }
 
 export async function signOutAction() {
@@ -171,13 +199,12 @@ export async function resetDemoWorkspaceAction(): Promise<ActionResult> {
 
   const admin = createAdminClient();
   if (!admin) {
-    return { ok: false, error: "Server service role key is not configured." };
+    return { ok: false, error: "Demo workspace reset is unavailable on this deployment." };
   }
 
   try {
     await resetDemoWorkspace(admin, user.id);
-    revalidatePath("/dashboard", "layout");
-    revalidatePath("/dashboard");
+    invalidateWorkspace(user.id, { includeLayout: true });
     revalidatePath("/dashboard/billing");
     revalidatePath("/dashboard/settings");
     return { ok: true };
@@ -202,6 +229,23 @@ export async function toggleScopeItemAction(formData: FormData): Promise<ActionR
   if (!user) return { ok: false, error: "You must be signed in." };
 
   const { itemId, projectId, completed } = parsed.data;
+
+  const { data: project, error: projectLookupError } = await supabase
+    .from("projects")
+    .select("id, status, public_slug")
+    .eq("id", projectId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (projectLookupError || !project) {
+    return { ok: false, error: "Project not found." };
+  }
+
+  const gate = canToggleDeliverable(project.status);
+  if (!gate.ok) {
+    return { ok: false, error: gate.error };
+  }
+
   const { error } = await supabase
     .from("scope_items")
     .update({ is_completed: completed })
@@ -214,8 +258,7 @@ export async function toggleScopeItemAction(formData: FormData): Promise<ActionR
     return { ok: false, error: "Could not update deliverable status." };
   }
 
-  revalidatePath(`/dashboard/projects/${projectId}`);
-  revalidatePath("/dashboard");
+  invalidateWorkspace(user.id, { projectId, publicSlug: project.public_slug });
   return { ok: true };
 }
 
@@ -227,7 +270,7 @@ export async function createProjectAction(
     return {
       ok: false,
       error: "Please fix the highlighted proposal fields.",
-      fieldErrors: fieldErrorsFrom(parsed.error),
+      fieldErrors: indexedFieldErrorsFrom(parsed.error),
     };
   }
 
@@ -338,7 +381,7 @@ export async function createProjectAction(
     });
   }
 
-  revalidatePath("/dashboard");
+  invalidateWorkspace(user.id, { projectId: project.id, publicSlug: project.public_slug });
   return { ok: true, id: project.id, data: sentInfo };
 }
 
@@ -354,14 +397,19 @@ export async function updateProjectAction(
     return {
       ok: false,
       error: "Please fix the highlighted proposal fields.",
-      fieldErrors: fieldErrorsFrom(parsed.error),
+      fieldErrors: indexedFieldErrorsFrom(parsed.error),
     };
   }
 
   const { supabase, user } = await requireAuthUser();
   if (!user) return { ok: false, error: "You must be signed in." };
 
-  const [{ data: existing, error: lookupError }, { data: profile }] = await Promise.all([
+  const [
+    { data: existing, error: lookupError },
+    { data: profile },
+    { data: existingItems, error: itemsError },
+    { data: existingMilestones, error: milestonesError },
+  ] = await Promise.all([
     supabase
       .from("projects")
       .select("id, status, locked_at, public_slug")
@@ -373,10 +421,23 @@ export async function updateProjectAction(
       .select("agency_name, full_name, brand_color")
       .eq("id", user.id)
       .maybeSingle(),
+    supabase
+      .from("scope_items")
+      .select("id, is_completed, type, created_at")
+      .eq("project_id", parsedId.data),
+    supabase
+      .from("milestones")
+      .select("id, title, amount, status, created_at")
+      .eq("project_id", parsedId.data),
   ]);
 
   if (lookupError || !existing) {
     return { ok: false, error: "Proposal not found." };
+  }
+
+  if (itemsError || milestonesError) {
+    console.error("[update-project:load-children]", itemsError ?? milestonesError);
+    return { ok: false, error: "Could not load existing deliverables or milestones." };
   }
 
   if (existing.locked_at !== null || existing.status === "approved" || existing.status === "completed") {
@@ -387,16 +448,25 @@ export async function updateProjectAction(
   }
 
   const data = parsed.data;
+  const scopePlan = reconcileScopeItems(
+    existing.id,
+    existingItems ?? [],
+    data.deliverables,
+    data.outOfScope,
+  );
+  const milestonePlan = reconcileMilestones(
+    existing.id,
+    existingMilestones ?? [],
+    data.milestones,
+  );
+
+  if (!milestonePlan.ok) {
+    return { ok: false, error: milestonePlan.error };
+  }
+
   const totalAmount = roundCurrency(
     data.milestones.reduce((sum, m) => sum + Number(m.amount), 0),
   );
-
-  const { data: existingItems } = await supabase
-    .from("scope_items")
-    .select("id, is_completed")
-    .eq("project_id", existing.id);
-
-  const completedById = new Map((existingItems ?? []).map((item) => [item.id, item.is_completed]));
 
   const { error: updateError } = await supabase
     .from("projects")
@@ -417,53 +487,40 @@ export async function updateProjectAction(
     return { ok: false, error: updateError.message || "Could not update proposal." };
   }
 
-  const [delScope, delMilestones] = await Promise.all([
-    supabase.from("scope_items").delete().eq("project_id", existing.id),
-    supabase.from("milestones").delete().eq("project_id", existing.id),
-  ]);
-
-  if (delScope.error || delMilestones.error) {
-    console.error("[update-project:delete-children]", delScope.error ?? delMilestones.error);
-    return { ok: false, error: "Could not replace scope items." };
-  }
-
-  const scopeRows = [
-    ...data.deliverables.map((item, idx) => ({
-      project_id: existing.id,
-      title: item.title,
-      description: item.description,
-      type: "deliverable" as const,
-      is_completed: item.id ? Boolean(completedById.get(item.id)) : false,
-      sort_order: idx,
-    })),
-    ...data.outOfScope.map((item, idx) => ({
-      project_id: existing.id,
-      title: item.title,
-      description: item.description,
-      type: "out_of_scope" as const,
-      is_completed: false,
-      sort_order: data.deliverables.length + idx,
-    })),
-  ];
-
-  const milestoneRows = data.milestones.map((m, idx) => ({
-    project_id: existing.id,
-    title: m.title,
-    amount: roundCurrency(m.amount),
-    due_date: m.dueDate,
-    status: "pending" as const,
-    sort_order: idx,
-  }));
-
-  const [insScope, insMilestones] = await Promise.all([
-    scopeRows.length ? supabase.from("scope_items").insert(scopeRows) : Promise.resolve({ error: null }),
-    milestoneRows.length
-      ? supabase.from("milestones").insert(milestoneRows)
+  // Delete only rows explicitly removed by the user, upsert existing rows by id
+  // (preserving is_completed, milestone status, and created_at), and insert new rows.
+  const childOps = await Promise.all([
+    scopePlan.toDeleteIds.length
+      ? supabase
+          .from("scope_items")
+          .delete()
+          .eq("project_id", existing.id)
+          .in("id", scopePlan.toDeleteIds)
+      : Promise.resolve({ error: null }),
+    milestonePlan.toDeleteIds.length
+      ? supabase
+          .from("milestones")
+          .delete()
+          .eq("project_id", existing.id)
+          .in("id", milestonePlan.toDeleteIds)
+      : Promise.resolve({ error: null }),
+    scopePlan.toUpsert.length
+      ? supabase.from("scope_items").upsert(scopePlan.toUpsert, { onConflict: "id" })
+      : Promise.resolve({ error: null }),
+    milestonePlan.toUpsert.length
+      ? supabase.from("milestones").upsert(milestonePlan.toUpsert, { onConflict: "id" })
+      : Promise.resolve({ error: null }),
+    scopePlan.toInsert.length
+      ? supabase.from("scope_items").insert(scopePlan.toInsert)
+      : Promise.resolve({ error: null }),
+    milestonePlan.toInsert.length
+      ? supabase.from("milestones").insert(milestonePlan.toInsert)
       : Promise.resolve({ error: null }),
   ]);
 
-  if (insScope.error || insMilestones.error) {
-    console.error("[update-project:insert-children]", insScope.error ?? insMilestones.error);
+  const failedChildOp = childOps.find((res) => res.error);
+  if (failedChildOp?.error) {
+    console.error("[update-project:reconcile-children]", failedChildOp.error);
     return { ok: false, error: "Could not save updated deliverables or milestones." };
   }
 
@@ -482,13 +539,14 @@ export async function updateProjectAction(
     });
   }
 
-  revalidatePath("/dashboard");
-  revalidatePath(`/dashboard/projects/${existing.id}`);
-  revalidatePath(`/p/${existing.public_slug}`);
+  invalidateWorkspace(user.id, { projectId: existing.id, publicSlug: existing.public_slug });
   return { ok: true, id: existing.id, data: sentInfo };
 }
 
-export async function deleteProjectAction(projectId: string): Promise<ActionResult> {
+export async function deleteProjectAction(
+  projectId: string,
+  options?: { redirectToDashboard?: boolean },
+): Promise<ActionResult> {
   const parsedId = uuidSchema.safeParse(projectId);
   if (!parsedId.success) return { ok: false, error: "Invalid project identifier." };
 
@@ -506,13 +564,21 @@ export async function deleteProjectAction(projectId: string): Promise<ActionResu
     return { ok: false, error: "Could not delete proposal." };
   }
 
+  updateTag(`workspace:${user.id}`);
+  updateTag(`project:${parsedId.data}`);
   revalidatePath("/dashboard");
+
+  if (options?.redirectToDashboard) {
+    redirect("/dashboard");
+  }
+
   return { ok: true };
 }
 
 export async function updateProjectStatusAction(input: {
   projectId: string;
   status: ProjectStatus;
+  forceComplete?: boolean;
 }): Promise<ActionResult<SentDispatchInfo>> {
   const parsed = updateProjectStatusSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid status update." };
@@ -528,7 +594,9 @@ export async function updateProjectStatusAction(input: {
       .maybeSingle(),
     supabase
       .from("projects")
-      .select("id, status, title, client_name, client_email, total_amount, currency, public_slug")
+      .select(
+        "id, status, title, client_name, client_email, total_amount, currency, public_slug, scope_items(type, is_completed), milestones(amount, status), change_orders(added_amount, status)",
+      )
       .eq("id", parsed.data.projectId)
       .eq("user_id", user.id)
       .maybeSingle(),
@@ -555,6 +623,53 @@ export async function updateProjectStatusAction(input: {
     };
   }
 
+  let completionMeta:
+    | {
+        deliverables_done: number;
+        deliverables_total: number;
+        paid_amount: number;
+        contract_total: number;
+        completed_with_override: boolean;
+      }
+    | undefined;
+
+  if (parsed.data.status === "completed") {
+    const progress = deliverableProgress(currentProject.scope_items ?? []);
+    const milestones = currentProject.milestones ?? [];
+    const total = contractTotal(currentProject.total_amount, currentProject.change_orders ?? []);
+    const paid = paidAmount(milestones);
+    const unpaidMilestones = milestones.filter((m) => m.status !== "paid").length;
+
+    const evalRes = evaluateProjectCompletion({
+      status: currentProject.status,
+      deliverablesDone: progress.done,
+      deliverablesTotal: progress.total,
+      paidTotal: paid,
+      contractTotal: total,
+      unpaidMilestones,
+    });
+
+    if (!evalRes.canTransition) {
+      return { ok: false, error: evalRes.error };
+    }
+
+    if (evalRes.needsOverride && !parsed.data.forceComplete) {
+      return {
+        ok: false,
+        error:
+          'This project still has incomplete deliverables or unpaid milestones. Check "Complete anyway" to confirm.',
+      };
+    }
+
+    completionMeta = {
+      deliverables_done: evalRes.deliverablesDone,
+      deliverables_total: evalRes.deliverablesTotal,
+      paid_amount: evalRes.paidTotal,
+      contract_total: evalRes.contractTotal,
+      completed_with_override: evalRes.hasWarnings && Boolean(parsed.data.forceComplete),
+    };
+  }
+
   const { data: project, error } = await supabase
     .from("projects")
     .update({ status: parsed.data.status })
@@ -568,6 +683,8 @@ export async function updateProjectStatusAction(input: {
     return { ok: false, error: error?.message || "Could not update project status." };
   }
 
+  const agencyName = profile?.agency_name || profile?.full_name || "ScopeDesk Workspace";
+
   let sentInfo: SentDispatchInfo | undefined;
   if (currentProject.status === "draft" && parsed.data.status === "sent") {
     sentInfo = await dispatchSentNotificationAndAudit({
@@ -578,14 +695,31 @@ export async function updateProjectStatusAction(input: {
       totalAmount: Number(currentProject.total_amount),
       currency: currentProject.currency,
       publicSlug: project.public_slug,
-      agencyName: profile?.agency_name || profile?.full_name || "ScopeDesk Workspace",
+      agencyName,
       brandColor: profile?.brand_color,
     });
   }
 
-  revalidatePath("/dashboard");
-  revalidatePath(`/dashboard/projects/${project.id}`);
-  revalidatePath(`/p/${project.public_slug}`);
+  if (parsed.data.status === "completed") {
+    try {
+      const reqHeaders = await headers();
+      const admin = createAdminClient();
+      if (admin) {
+        await recordAuditEvent(admin, {
+          projectId: project.id,
+          eventType: "completed",
+          actorName: agencyName,
+          ip: clientIp(reqHeaders),
+          userAgent: reqHeaders.get("user-agent"),
+          metadata: completionMeta ?? {},
+        });
+      }
+    } catch (err) {
+      console.error("[update-project-status:audit-completed]", err);
+    }
+  }
+
+  invalidateWorkspace(user.id, { projectId: project.id, publicSlug: project.public_slug });
   return { ok: true, data: sentInfo };
 }
 
@@ -606,7 +740,9 @@ export async function duplicateProjectAction(projectId: string): Promise<ActionR
         .neq("status", "completed"),
       supabase
         .from("projects")
-        .select("*, scope_items(*), milestones(*)")
+        .select(
+          "id, title, client_name, client_email, summary, currency, total_amount, scope_items(title, description, type, sort_order), milestones(title, amount, due_date, sort_order)",
+        )
         .eq("id", parsedId.data)
         .eq("user_id", user.id)
         .maybeSingle(),
@@ -624,24 +760,22 @@ export async function duplicateProjectAction(projectId: string): Promise<ActionR
     };
   }
 
+  const clonedId = randomUUID();
   const copyTitle = `${source.title} (Copy)`.slice(0, 200);
-  const { data: cloned, error: insertError } = await supabase
-    .from("projects")
-    .insert({
-      user_id: user.id,
-      public_slug: generatePublicSlug(copyTitle),
-      title: copyTitle,
-      client_name: source.client_name,
-      client_email: source.client_email,
-      summary: source.summary,
-      currency: source.currency,
-      status: "draft",
-      total_amount: source.total_amount,
-    })
-    .select("id")
-    .single();
+  const { error: insertError } = await supabase.from("projects").insert({
+    id: clonedId,
+    user_id: user.id,
+    public_slug: generatePublicSlug(copyTitle),
+    title: copyTitle,
+    client_name: source.client_name,
+    client_email: source.client_email,
+    summary: source.summary,
+    currency: source.currency,
+    status: "draft",
+    total_amount: source.total_amount,
+  });
 
-  if (insertError || !cloned) {
+  if (insertError) {
     console.error("[duplicate-project]", insertError);
     return { ok: false, error: "Could not duplicate proposal." };
   }
@@ -649,7 +783,7 @@ export async function duplicateProjectAction(projectId: string): Promise<ActionR
   const scopeRows = [...source.scope_items]
     .sort((a, b) => a.sort_order - b.sort_order)
     .map((item, idx) => ({
-      project_id: cloned.id,
+      project_id: clonedId,
       title: item.title,
       description: item.description,
       type: item.type,
@@ -660,7 +794,7 @@ export async function duplicateProjectAction(projectId: string): Promise<ActionR
   const milestoneRows = [...source.milestones]
     .sort((a, b) => a.sort_order - b.sort_order)
     .map((m, idx) => ({
-      project_id: cloned.id,
+      project_id: clonedId,
       title: m.title,
       amount: m.amount,
       due_date: m.due_date,
@@ -677,12 +811,12 @@ export async function duplicateProjectAction(projectId: string): Promise<ActionR
 
   if (scopeRes.error || milestoneRes.error) {
     console.error("[duplicate-project:children]", scopeRes.error ?? milestoneRes.error);
-    await supabase.from("projects").delete().eq("id", cloned.id).eq("user_id", user.id);
+    await supabase.from("projects").delete().eq("id", clonedId).eq("user_id", user.id);
     return { ok: false, error: "Could not duplicate proposal items." };
   }
 
-  revalidatePath("/dashboard");
-  return { ok: true, id: cloned.id };
+  invalidateWorkspace(user.id, { projectId: clonedId });
+  return { ok: true, id: clonedId };
 }
 
 export async function updateMilestoneStatusAction(input: {
@@ -697,6 +831,23 @@ export async function updateMilestoneStatusAction(input: {
   if (!user) return { ok: false, error: "You must be signed in." };
 
   const { milestoneId, projectId, status } = parsed.data;
+
+  const { data: project, error: projectLookupError } = await supabase
+    .from("projects")
+    .select("id, status, public_slug")
+    .eq("id", projectId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (projectLookupError || !project) {
+    return { ok: false, error: "Project not found." };
+  }
+
+  const gate = canSetMilestoneStatus(project.status, status);
+  if (!gate.ok) {
+    return { ok: false, error: gate.error };
+  }
+
   const { error } = await supabase
     .from("milestones")
     .update({ status })
@@ -708,16 +859,7 @@ export async function updateMilestoneStatusAction(input: {
     return { ok: false, error: "Could not update milestone status." };
   }
 
-  const { data: project } = await supabase
-    .from("projects")
-    .select("public_slug")
-    .eq("id", projectId)
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  revalidatePath("/dashboard");
-  revalidatePath(`/dashboard/projects/${projectId}`);
-  if (project?.public_slug) revalidatePath(`/p/${project.public_slug}`);
+  invalidateWorkspace(user.id, { projectId, publicSlug: project.public_slug });
   return { ok: true };
 }
 
@@ -741,11 +883,15 @@ export async function createChangeOrderAction(
   const [{ data: project }, { data: profile }, { count: existingCoCount }] = await Promise.all([
     supabase
       .from("projects")
-      .select("id, status, public_slug")
+      .select("id, status, currency, public_slug")
       .eq("id", projectId)
       .eq("user_id", user.id)
       .maybeSingle(),
-    supabase.from("profiles").select("plan_tier").eq("id", user.id).maybeSingle(),
+    supabase
+      .from("profiles")
+      .select("plan_tier, agency_name, full_name")
+      .eq("id", user.id)
+      .maybeSingle(),
     supabase
       .from("change_orders")
       .select("id", { count: "exact", head: true })
@@ -768,25 +914,52 @@ export async function createChangeOrderAction(
     };
   }
 
-  const { error } = await supabase.from("change_orders").insert({
-    project_id: project.id,
-    title,
-    description,
-    added_amount: roundCurrency(addedAmount),
-    added_days: addedDays,
-    status: "pending",
-    requested_by: "agency",
-  });
+  const roundedAmount = roundCurrency(addedAmount);
+  const { data: createdOrder, error } = await supabase
+    .from("change_orders")
+    .insert({
+      project_id: project.id,
+      title,
+      description,
+      added_amount: roundedAmount,
+      added_days: addedDays,
+      status: "pending",
+      requested_by: "agency",
+    })
+    .select("id")
+    .single();
 
-  if (error) {
+  if (error || !createdOrder) {
     console.error("[create-change-order]", error);
-    return { ok: false, error: error.message || "Could not create change order." };
+    return { ok: false, error: error?.message || "Could not create change order." };
   }
 
-  revalidatePath("/dashboard");
-  revalidatePath(`/dashboard/projects/${project.id}`);
-  revalidatePath(`/p/${project.public_slug}`);
-  return { ok: true };
+  try {
+    const reqHeaders = await headers();
+    const admin = createAdminClient();
+    if (admin) {
+      await recordAuditEvent(admin, {
+        projectId: project.id,
+        eventType: "change_quoted",
+        actorName: profile?.agency_name || profile?.full_name || "ScopeDesk Workspace",
+        ip: clientIp(reqHeaders),
+        userAgent: reqHeaders.get("user-agent"),
+        metadata: {
+          change_order_id: createdOrder.id,
+          title,
+          added_amount: roundedAmount,
+          added_days: addedDays,
+          currency: project.currency,
+          source: "agency_new",
+        },
+      });
+    }
+  } catch (err) {
+    console.error("[create-change-order:audit]", err);
+  }
+
+  invalidateWorkspace(user.id, { projectId: project.id, publicSlug: project.public_slug });
+  return { ok: true, id: createdOrder.id };
 }
 
 export async function quoteChangeOrderAction(
@@ -805,32 +978,72 @@ export async function quoteChangeOrderAction(
   if (!user) return { ok: false, error: "You must be signed in." };
 
   const { changeOrderId, projectId, addedAmount, addedDays } = parsed.data;
-  const { error } = await supabase
+  const [{ data: project }, { data: profile }] = await Promise.all([
+    supabase
+      .from("projects")
+      .select("id, status, currency, public_slug")
+      .eq("id", projectId)
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("profiles")
+      .select("agency_name, full_name")
+      .eq("id", user.id)
+      .maybeSingle(),
+  ]);
+
+  if (!project) return { ok: false, error: "Project not found." };
+  if (project.status !== "approved") {
+    return {
+      ok: false,
+      error: "Change orders can only be quoted on active, signed projects.",
+    };
+  }
+
+  const roundedAmount = roundCurrency(addedAmount);
+  const { data: quotedOrder, error } = await supabase
     .from("change_orders")
     .update({
-      added_amount: roundCurrency(addedAmount),
+      added_amount: roundedAmount,
       added_days: addedDays,
       requested_by: "agency",
     })
     .eq("id", changeOrderId)
     .eq("project_id", projectId)
-    .eq("status", "pending");
-
-  if (error) {
-    console.error("[quote-change-order]", error);
-    return { ok: false, error: error.message || "Could not send quote to client." };
-  }
-
-  const { data: project } = await supabase
-    .from("projects")
-    .select("public_slug")
-    .eq("id", projectId)
-    .eq("user_id", user.id)
+    .eq("status", "pending")
+    .select("id, title")
     .maybeSingle();
 
-  revalidatePath("/dashboard");
-  revalidatePath(`/dashboard/projects/${projectId}`);
-  if (project?.public_slug) revalidatePath(`/p/${project.public_slug}`);
+  if (error || !quotedOrder) {
+    console.error("[quote-change-order]", error);
+    return { ok: false, error: error?.message || "Could not send quote to client." };
+  }
+
+  try {
+    const reqHeaders = await headers();
+    const admin = createAdminClient();
+    if (admin) {
+      await recordAuditEvent(admin, {
+        projectId: project.id,
+        eventType: "change_quoted",
+        actorName: profile?.agency_name || profile?.full_name || "ScopeDesk Workspace",
+        ip: clientIp(reqHeaders),
+        userAgent: reqHeaders.get("user-agent"),
+        metadata: {
+          change_order_id: quotedOrder.id,
+          title: quotedOrder.title,
+          added_amount: roundedAmount,
+          added_days: addedDays,
+          currency: project.currency,
+          source: "client_request_quoted",
+        },
+      });
+    }
+  } catch (err) {
+    console.error("[quote-change-order:audit]", err);
+  }
+
+  invalidateWorkspace(user.id, { projectId, publicSlug: project.public_slug });
   return { ok: true };
 }
 
@@ -866,9 +1079,10 @@ export async function deleteChangeOrderAction(
     .eq("user_id", user.id)
     .maybeSingle();
 
-  revalidatePath("/dashboard");
-  revalidatePath(`/dashboard/projects/${parsedProj.data}`);
-  if (project?.public_slug) revalidatePath(`/p/${project.public_slug}`);
+  invalidateWorkspace(user.id, {
+    projectId: parsedProj.data,
+    publicSlug: project?.public_slug,
+  });
   return { ok: true };
 }
 
@@ -922,7 +1136,7 @@ export async function updateProfileSettingsAction(
     return { ok: false, error: "Could not save agency settings." };
   }
 
-  revalidatePath("/dashboard", "layout");
+  invalidateWorkspace(user.id, { includeLayout: true });
   revalidatePath("/dashboard/settings");
   revalidatePath("/p", "layout");
   return { ok: true };
@@ -965,7 +1179,7 @@ export async function toggleDemoPlanAction(input: {
   if (!admin) {
     return {
       ok: false,
-      error: "SUPABASE_SERVICE_ROLE_KEY is required on the server to simulate plan upgrades.",
+      error: "Simulated plan upgrades are unavailable on this deployment.",
     };
   }
 
@@ -991,10 +1205,71 @@ export async function toggleDemoPlanAction(input: {
     };
   }
 
-  revalidatePath("/dashboard", "layout");
-  revalidatePath("/dashboard");
+  invalidateWorkspace(user.id, { includeLayout: true });
   revalidatePath("/dashboard/billing");
   revalidatePath("/dashboard/settings");
   revalidatePath("/dashboard/projects/new");
+  return { ok: true };
+}
+
+export async function changePasswordAction(
+  input: ChangePasswordInput,
+): Promise<ActionResult> {
+  const parsed = changePasswordSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: "Please fix the highlighted password fields.",
+      fieldErrors: fieldErrorsFrom(parsed.error),
+    };
+  }
+
+  const { supabase, user } = await requireAuthUser();
+  if (!user || !user.email) {
+    return { ok: false, status: 401, error: "You must be signed in." };
+  }
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("is_demo")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (profile?.is_demo) {
+    return {
+      ok: false,
+      status: 403,
+      code: "FORBIDDEN",
+      error: "Temporary demo sandboxes do not have a password. Create your own account first.",
+    };
+  }
+
+  const { error: verifyError } = await supabase.auth.signInWithPassword({
+    email: user.email,
+    password: parsed.data.currentPassword,
+  });
+  if (verifyError) {
+    return {
+      ok: false,
+      error: "Current password is incorrect.",
+      fieldErrors: { currentPassword: ["Current password is incorrect."] },
+    };
+  }
+
+  const { error: updateError } = await supabase.auth.updateUser({
+    password: parsed.data.newPassword,
+  });
+  if (updateError) {
+    if (updateError.code === "weak_password") {
+      return {
+        ok: false,
+        error: updateError.message,
+        fieldErrors: { newPassword: [updateError.message] },
+      };
+    }
+    console.error("[change-password]", updateError);
+    return { ok: false, error: "Could not update your password right now." };
+  }
+
   return { ok: true };
 }

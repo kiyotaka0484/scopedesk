@@ -12,23 +12,24 @@ import {
 import { Logo } from "@/components/brand/logo";
 import { InteractivePreview } from "@/components/landing/interactive-preview";
 import { PricingSection } from "@/components/landing/pricing-section";
+import { SiteFooter } from "@/components/layout/site-footer";
 import { buttonVariants } from "@/components/ui/button";
 import { isSupabaseConfigured } from "@/lib/env";
 import { getCurrentUser } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
 
-async function NavbarAuthActions() {
-  let signedIn = false;
-  if (isSupabaseConfigured()) {
-    try {
-      const user = await getCurrentUser();
-      signedIn = Boolean(user);
-    } catch {
-      signedIn = false;
-    }
+async function isSignedInRequest(): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+  try {
+    const user = await getCurrentUser();
+    return Boolean(user);
+  } catch {
+    return false;
   }
+}
 
-  if (signedIn) {
+async function NavbarAuthActions() {
+  if (await isSignedInRequest()) {
     return (
       <Link href="/dashboard" className={buttonVariants({ variant: "default", size: "sm" })}>
         Go to Dashboard
@@ -37,22 +38,7 @@ async function NavbarAuthActions() {
     );
   }
 
-  return (
-    <div className="flex items-center gap-2">
-      <Link
-        href="/login"
-        className={buttonVariants({ variant: "ghost", size: "sm" })}
-      >
-        Sign in
-      </Link>
-      <Link
-        href="/login?demo=1"
-        className={buttonVariants({ variant: "default", size: "sm" })}
-      >
-        Try Demo
-      </Link>
-    </div>
-  );
+  return <NavbarAuthFallback />;
 }
 
 function NavbarAuthFallback() {
@@ -68,6 +54,101 @@ function NavbarAuthFallback() {
   );
 }
 
+function HeroGuestCtas() {
+  return (
+    <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+      <Link
+        href="/login?demo=1"
+        className={cn(buttonVariants({ size: "lg" }), "h-10 px-5 font-medium")}
+      >
+        Try One-Click Demo
+        <ArrowRight className="size-4" />
+      </Link>
+      <Link
+        href="/signup"
+        className={cn(
+          buttonVariants({ variant: "outline", size: "lg" }),
+          "h-10 px-5 font-medium",
+        )}
+      >
+        Create free account
+      </Link>
+    </div>
+  );
+}
+
+async function HeroAuthCtas() {
+  if (await isSignedInRequest()) {
+    return (
+      <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+        <Link
+          href="/dashboard"
+          className={cn(buttonVariants({ size: "lg" }), "h-10 px-5 font-medium")}
+        >
+          Go to Dashboard
+          <ArrowRight className="size-4" />
+        </Link>
+        <Link
+          href="/dashboard/projects/new"
+          className={cn(
+            buttonVariants({ variant: "outline", size: "lg" }),
+            "h-10 px-5 font-medium",
+          )}
+        >
+          Create new proposal
+        </Link>
+      </div>
+    );
+  }
+
+  return <HeroGuestCtas />;
+}
+
+function BottomGuestCtas() {
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-3">
+      <Link
+        href="/login?demo=1"
+        className={cn(buttonVariants({ size: "lg" }), "h-10 px-5 font-medium")}
+      >
+        Launch Demo
+      </Link>
+      <Link
+        href="/signup"
+        className={cn(
+          buttonVariants({ variant: "outline", size: "lg" }),
+          "h-10 px-5 font-medium",
+        )}
+      >
+        Sign up free
+      </Link>
+    </div>
+  );
+}
+
+async function BottomAuthCtas() {
+  if (await isSignedInRequest()) {
+    return (
+      <div className="flex shrink-0 flex-wrap items-center gap-3">
+        <Link
+          href="/dashboard"
+          className={cn(buttonVariants({ size: "lg" }), "h-10 px-5 font-medium")}
+        >
+          Go to Dashboard
+          <ArrowRight className="size-4" />
+        </Link>
+      </div>
+    );
+  }
+
+  return <BottomGuestCtas />;
+}
+
+async function PricingSectionAuthSlot() {
+  const signedIn = await isSignedInRequest();
+  return <PricingSection signedIn={signedIn} />;
+}
+
 const FEATURES = [
   {
     icon: ShieldCheck,
@@ -77,9 +158,9 @@ const FEATURES = [
   },
   {
     icon: Lock,
-    title: "Timestamped Client Lock",
+    title: "Timestamped Scope Lock",
     description:
-      "Once your client signs via their shareable portal link, deliverables, base fees, and milestones freeze automatically.",
+      "Once your client signs via their shareable portal link, deliverables, base fees, and milestones are signed and locked with a timestamped audit trail.",
   },
   {
     icon: FileSpreadsheet,
@@ -94,13 +175,13 @@ const STEPS = [
     step: "01",
     title: "Define deliverables & boundaries",
     description:
-      "List included deliverables, explicit out-of-scope items, and payment milestones in a clean client-ready layout.",
+      "List included deliverables, explicit out-of-scope items, and payment milestones in a clean client-ready layout—or start from a template or brief.",
   },
   {
     step: "02",
     title: "Share one portal link",
     description:
-      "Your client reviews the scope without creating a password and locks the agreement with a timestamped signature.",
+      "Your client reviews the scope without creating a password; once signed, the scope is locked with a timestamped SHA-256 audit trail.",
   },
   {
     step: "03",
@@ -157,24 +238,9 @@ export default function LandingPage() {
               one-link approval portal—so every mid-project add-on becomes a paid change order.
             </p>
 
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-              <Link
-                href="/login?demo=1"
-                className={cn(buttonVariants({ size: "lg" }), "h-10 px-5 font-medium")}
-              >
-                Try One-Click Demo
-                <ArrowRight className="size-4" />
-              </Link>
-              <Link
-                href="/signup"
-                className={cn(
-                  buttonVariants({ variant: "outline", size: "lg" }),
-                  "h-10 px-5 font-medium",
-                )}
-              >
-                Create free account
-              </Link>
-            </div>
+            <Suspense fallback={<HeroGuestCtas />}>
+              <HeroAuthCtas />
+            </Suspense>
 
             <div className="mt-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-zinc-500">
               <span className="inline-flex items-center gap-1.5">
@@ -183,7 +249,7 @@ export default function LandingPage() {
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="size-3.5 text-emerald-600" />
-                Database-enforced scope lock
+                Signed and locked, with a timestamped audit trail
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="size-3.5 text-emerald-600" />
@@ -215,7 +281,8 @@ export default function LandingPage() {
               </h2>
               <p className="mt-3 text-base text-zinc-600">
                 Most scope creep happens because exclusions were buried and approvals lived in
-                scattered email threads. ScopeDesk keeps everything in one audit-ready portal.
+                scattered email threads. ScopeDesk keeps every proposal signed and locked, with a
+                timestamped audit trail in one portal.
               </p>
             </div>
 
@@ -266,7 +333,9 @@ export default function LandingPage() {
         </section>
 
         {/* Pricing */}
-        <PricingSection />
+        <Suspense fallback={<PricingSection />}>
+          <PricingSectionAuthSlot />
+        </Suspense>
 
         {/* Bottom CTA */}
         <section className="border-t border-zinc-200/80 bg-white py-16 sm:py-20">
@@ -281,50 +350,15 @@ export default function LandingPage() {
                   account in under a minute.
                 </p>
               </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-3">
-                <Link
-                  href="/login?demo=1"
-                  className={cn(buttonVariants({ size: "lg" }), "h-10 px-5 font-medium")}
-                >
-                  Launch Demo
-                </Link>
-                <Link
-                  href="/signup"
-                  className={cn(
-                    buttonVariants({ variant: "outline", size: "lg" }),
-                    "h-10 px-5 font-medium",
-                  )}
-                >
-                  Sign up free
-                </Link>
-              </div>
+              <Suspense fallback={<BottomGuestCtas />}>
+                <BottomAuthCtas />
+              </Suspense>
             </div>
           </div>
         </section>
       </main>
 
-      <footer className="border-t border-zinc-200/80 bg-white py-8">
-        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-4 text-xs text-zinc-500 sm:flex-row sm:items-center sm:px-6">
-          <Logo />
-          <div className="flex flex-wrap items-center gap-5">
-            <a href="#features" className="hover:text-zinc-900">
-              Features
-            </a>
-            <a href="#how-it-works" className="hover:text-zinc-900">
-              How it works
-            </a>
-            <a href="#pricing" className="hover:text-zinc-900">
-              Pricing
-            </a>
-            <Link href="/login" className="hover:text-zinc-900">
-              Sign in
-            </Link>
-            <Link href="/signup" className="hover:text-zinc-900">
-              Create account
-            </Link>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter showMarketingLinks />
     </div>
   );
 }

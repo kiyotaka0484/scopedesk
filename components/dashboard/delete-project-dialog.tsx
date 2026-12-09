@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -21,6 +22,8 @@ export function DeleteProjectDialog({
   variant = "ghost",
   size = "icon-sm",
   showLabel = false,
+  redirectToDashboard = false,
+  onOptimisticDelete,
   onDeleted,
 }: {
   projectId: string;
@@ -28,20 +31,30 @@ export function DeleteProjectDialog({
   variant?: "ghost" | "outline" | "destructive";
   size?: "sm" | "icon-sm" | "xs";
   showLabel?: boolean;
+  redirectToDashboard?: boolean;
+  onOptimisticDelete?: () => void;
   onDeleted?: () => void;
 }) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   function handleDelete() {
+    if (!redirectToDashboard) {
+      setOpen(false);
+    }
     startTransition(async () => {
-      const res = await deleteProjectAction(projectId);
+      if (!redirectToDashboard) {
+        onOptimisticDelete?.();
+      }
+      const res = await deleteProjectAction(projectId, { redirectToDashboard });
       if (!res.ok) {
         toast.error(res.error ?? "Could not delete proposal.");
         return;
       }
       setOpen(false);
       toast.success(`Deleted "${projectTitle}".`);
+      router.refresh();
       onDeleted?.();
     });
   }
@@ -54,6 +67,7 @@ export function DeleteProjectDialog({
         size={size}
         aria-label={`Delete ${projectTitle}`}
         title="Delete proposal"
+        disabled={isPending}
         onClick={() => setOpen(true)}
         className={
           variant === "ghost"
@@ -61,8 +75,8 @@ export function DeleteProjectDialog({
             : undefined
         }
       >
-        <Trash2 className="size-3.5" />
-        {showLabel && <span>Delete</span>}
+        {isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+        {showLabel && <span>{isPending ? "Deleting…" : "Delete"}</span>}
       </Button>
 
       <Dialog open={open} onOpenChange={setOpen}>

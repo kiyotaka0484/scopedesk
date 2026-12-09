@@ -16,6 +16,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
   fieldErrorsFrom,
+  forgotPasswordSchema,
+  resetPasswordSchema,
   safeRedirectPath,
   signInSchema,
   signUpSchema,
@@ -30,7 +32,7 @@ export type AuthFormState = {
 };
 
 const NOT_CONFIGURED =
-  "Supabase is not configured yet. Add your keys to .env.local (see .env.example) and restart the server.";
+  "Authentication is not configured on this deployment yet. Please contact the workspace administrator.";
 
 function str(formData: FormData, key: string) {
   const value = formData.get(key);
@@ -71,22 +73,43 @@ export async function signUpAction(
 ): Promise<AuthFormState> {
   if (!isSupabaseConfigured()) return { error: NOT_CONFIGURED };
 
+  const acceptTermsRaw = str(formData, "acceptTerms");
+  const acceptTerms = acceptTermsRaw === "true" || acceptTermsRaw === "on";
+  const selectedPlan = str(formData, "plan") === "pro" ? "pro" : undefined;
+  const selectedCycle = str(formData, "cycle") === "annual" ? "annual" : undefined;
+
   const values = {
     fullName: str(formData, "fullName"),
     agencyName: str(formData, "agencyName"),
     email: str(formData, "email"),
+    acceptTerms: acceptTerms ? "true" : "false",
   };
-  const parsed = signUpSchema.safeParse({ ...values, password: str(formData, "password") });
+  const parsed = signUpSchema.safeParse({
+    fullName: values.fullName,
+    agencyName: values.agencyName,
+    email: values.email,
+    password: str(formData, "password"),
+    acceptTerms,
+  });
   if (!parsed.success) return { fieldErrors: fieldErrorsFrom(parsed.error), values };
 
   const { email, password, fullName, agencyName } = parsed.data;
+  const postSignupPath =
+    selectedPlan === "pro"
+      ? `/dashboard/billing?plan=pro${selectedCycle === "annual" ? "&cycle=annual" : ""}`
+      : "/dashboard";
+
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
     options: {
-      emailRedirectTo: `${getAppUrl()}/auth/callback?next=/dashboard`,
-      data: { full_name: fullName, agency_name: agencyName || null },
+      emailRedirectTo: `${getAppUrl()}/auth/callback?next=${encodeURIComponent(postSignupPath)}`,
+      data: {
+        full_name: fullName,
+        agency_name: agencyName || null,
+        terms_accepted_at: new Date().toISOString(),
+      },
     },
   });
 
@@ -101,11 +124,101 @@ export async function signUpAction(
   }
 
   // Email confirmation disabled → we already have a session.
-  if (data.session) redirect("/dashboard");
+  if (data.session) redirect(postSignupPath);
 
   // Same response whether or not the address already exists (no enumeration).
   return {
     message: `Almost there! We sent a confirmation link to ${email}. Open it to activate your workspace.`,
+  };
+}
+
+export async function forgotPasswordAction(
+  _prev: AuthFormState,
+  formData: FormData,
+): Promise<AuthFormState> {
+  if (!isSupabaseConfigured()) return { error: NOT_CONFIGURED };
+
+  const rawEmail = str(formData, "email");
+  const parsed = forgotPasswordSchema.safeParse({ email: rawEmail });
+  if (!parsed.success) {
+    return {
+      fieldErrors: fieldErrorsFrom(parsed.error),
+      values: { email: rawEmail },
+    };
+  }
+
+  const reqHeaders = await headers();
+  const ip = clientIp(reqHeaders);
+  const limit = await rateLimit(`forgot-password:${ip}`, 5, 15 * 60 * 1000);
+  if (!limit.allowed) {
+    const minutes = Math.max(1, Math.ceil(limit.retryAfterSeconds / 60));
+    return {
+      error: `Too many password reset requests. Please wait about ${minutes} ${minutes === 1 ? "minute" : "minutes"} and try again.`,
+      values: { email: rawEmail },
+    };
+  }
+
+  const { email } = parsed.data;
+  try {
+    const supabase = await createClient();
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${getAppUrl()}/auth/callback?next=/reset-password`,
+    });
+    if (error) {
+      // Never disclose whether the email exists; log server-side only.
+      console.error("[auth:forgot-password]", error.code ?? error.message);
+    }
+  } catch (err) {
+    console.error("[auth:forgot-password]", err);
+  }
+
+  // Identical response whether or not an account exists for this email.
+  return {
+    message: `If an account exists for ${email}, we sent a password reset link. Check your inbox and spam folder.`,
+  };
+}
+
+export async function resetPasswordAction(
+  _prev: AuthFormState,
+  formData: FormData,
+): Promise<AuthFormState> {
+  if (!isSupabaseConfigured()) return { error: NOT_CONFIGURED };
+
+  const parsed = resetPasswordSchema.safeParse({
+    password: str(formData, "password"),
+    confirmPassword: str(formData, "confirmPassword"),
+  });
+  if (!parsed.success) {
+    return { fieldErrors: fieldErrorsFrom(parsed.error) };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return {
+      error: "Your password reset session is missing or expired. Please request a new reset link.",
+    };
+  }
+
+  const { error } = await supabase.auth.updateUser({ password: parsed.data.password });
+  if (error) {
+    if (error.code === "weak_password") {
+      return { fieldErrors: { password: [error.message] } };
+    }
+    if (error.code === "same_password") {
+      return {
+        fieldErrors: { password: ["Choose a password different from your current password."] },
+      };
+    }
+    console.error("[auth:reset-password]", error);
+    return { error: "Could not update your password. Request a new reset link and try again." };
+  }
+
+  return {
+    message: "Your password has been updated. You can now continue to your workspace.",
   };
 }
 
@@ -116,32 +229,32 @@ export async function demoSignInAction(): Promise<AuthFormState> {
   const admin = createAdminClient();
   if (!admin) {
     return {
-      error: "Demo login needs SUPABASE_SERVICE_ROLE_KEY on the server (see .env.example).",
+      error: "The demo workspace is unavailable on this deployment right now.",
     };
   }
 
   const reqHeaders = await headers();
   const ip = clientIp(reqHeaders);
-  const limit = await rateLimit(
-    `demo-create:${ip}`,
-    DEMO_CREATE_RATE_LIMIT,
-    DEMO_CREATE_WINDOW_MS,
-  );
+
+  let limit: Awaited<ReturnType<typeof rateLimit>>;
+  let liveDemoCount: number;
+  try {
+    [limit, liveDemoCount] = await Promise.all([
+      rateLimit(`demo-create:${ip}`, DEMO_CREATE_RATE_LIMIT, DEMO_CREATE_WINDOW_MS),
+      countLiveDemoUsers(admin),
+    ]);
+  } catch (err) {
+    console.error("[demo-login:preflight]", err);
+    return {
+      error:
+        "We couldn't open the demo workspace right now. Please try again shortly or create a free account.",
+    };
+  }
+
   if (!limit.allowed) {
     const minutes = Math.max(1, Math.ceil(limit.retryAfterSeconds / 60));
     return {
       error: `Too many demo workspaces started from this network. Please try again in about ${minutes} ${minutes === 1 ? "minute" : "minutes"}, or create a free account.`,
-    };
-  }
-
-  let liveDemoCount: number;
-  try {
-    liveDemoCount = await countLiveDemoUsers(admin);
-  } catch (err) {
-    console.error("[demo-login:count]", err);
-    return {
-      error:
-        "We couldn't open the demo workspace. Make sure supabase/schema.sql has been applied, then try again.",
     };
   }
 
@@ -153,16 +266,18 @@ export async function demoSignInAction(): Promise<AuthFormState> {
   }
 
   try {
-    const { tokenHash } = await provisionDemoLogin(admin);
+    const [{ tokenHash }, supabase] = await Promise.all([
+      provisionDemoLogin(admin),
+      createClient(),
+    ]);
 
-    const supabase = await createClient();
     const { error } = await supabase.auth.verifyOtp({ type: "email", token_hash: tokenHash });
     if (error) throw new Error(error.message);
   } catch (err) {
     console.error("[demo-login]", err);
     return {
       error:
-        "We couldn't open the demo workspace. Make sure supabase/schema.sql has been applied, then try again.",
+        "We couldn't open the demo workspace right now. Please try again shortly or create a free account.",
     };
   }
 

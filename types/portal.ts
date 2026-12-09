@@ -66,6 +66,7 @@ export type ApiResult<T = undefined> =
   | {
       ok: true;
       data?: T;
+      milestone?: PublicProject["milestones"][number] | null;
       message?: string;
       signatureEvent?: PortalSignatureEvent | null;
     }

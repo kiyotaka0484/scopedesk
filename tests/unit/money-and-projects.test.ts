@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { formatCurrency, formatUtcTimestamp } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime, formatUtcTimestamp } from "@/lib/format";
 import {
   approvedExtraDays,
+  buildApprovedChangeOrderMilestone,
   contractTotal,
   deliverableProgress,
+  formatChangeOrderMilestoneTitle,
   generatePublicSlug,
+  isMoneyPlanBalanced,
+  milestoneSum,
   paidAmount,
 } from "@/lib/projects";
 import { publicSlugSchema } from "@/lib/validations";
@@ -64,7 +68,64 @@ describe("money and project calculations", () => {
   it("formats currencies and UTC timestamps reliably", () => {
     expect(formatCurrency(4800, "USD")).toBe("$4,800.00");
     expect(formatCurrency(12500, "USD", { compact: true })).toBe("$12,500");
+    expect(formatDate("2026-12-09")).toBe("Dec 9, 2026");
+    expect(formatDateTime("2026-12-09T09:45:12.000Z")).toBe("Dec 9, 2026, 09:45 UTC");
+    expect(formatDateTime(null)).toBe("—");
     expect(formatUtcTimestamp("2026-12-09T09:45:12.000Z")).toBe("2026-12-09 09:45:12 UTC");
     expect(formatUtcTimestamp(null)).toBe("—");
+  });
+
+  it("keeps sum(milestones) equal to base total + approved change orders when approving change orders", () => {
+    const projectId = "11111111-1111-4111-8111-111111111111";
+    const baseTotal = 12500;
+    const baseMilestones = [
+      { title: "Kickoff deposit", amount: 5000, status: "paid" as const, sort_order: 0 },
+      { title: "Identity system", amount: 3750, status: "in_progress" as const, sort_order: 1 },
+      { title: "Hand-off", amount: 3750, status: "pending" as const, sort_order: 2 },
+    ];
+
+    const changeOrders = [
+      { title: "Seasonal packaging", added_amount: 1850, status: "approved" as const },
+      { title: "Extra blog templates", added_amount: 900, status: "rejected" as const },
+      { title: "Pending add-on", added_amount: 600, status: "pending" as const },
+    ];
+
+    // Before appending the approved CO milestone, the money plan is unbalanced
+    expect(
+      isMoneyPlanBalanced({
+        baseAmount: baseTotal,
+        milestones: baseMilestones,
+        changeOrders,
+      }),
+    ).toBe(false);
+
+    // Appending the matching pending milestone restores sum(milestones) == total + approved COs
+    const coMilestone = buildApprovedChangeOrderMilestone({
+      projectId,
+      changeOrderTitle: "Seasonal packaging",
+      addedAmount: 1850,
+      existingMilestones: baseMilestones,
+    });
+
+    expect(coMilestone).toEqual({
+      project_id: projectId,
+      title: formatChangeOrderMilestoneTitle("Seasonal packaging"),
+      amount: 1850,
+      due_date: null,
+      status: "pending",
+      sort_order: 3,
+    });
+    expect(coMilestone.title).toBe("Change order: Seasonal packaging");
+
+    const updatedMilestones = [...baseMilestones, coMilestone];
+    expect(milestoneSum(updatedMilestones)).toBe(contractTotal(baseTotal, changeOrders));
+    expect(milestoneSum(updatedMilestones)).toBe(14350);
+    expect(
+      isMoneyPlanBalanced({
+        baseAmount: baseTotal,
+        milestones: updatedMilestones,
+        changeOrders,
+      }),
+    ).toBe(true);
   });
 });

@@ -1,6 +1,8 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useOptimistic, useTransition } from "react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { toggleScopeItemAction } from "@/app/dashboard/actions";
@@ -13,17 +15,23 @@ export function DeliverableToggle({
   title,
   description,
   isCompleted,
+  disabled = false,
+  disabledReason,
 }: {
   itemId: string;
   projectId: string;
   title: string;
   description: string | null;
   isCompleted: boolean;
+  disabled?: boolean;
+  disabledReason?: string;
 }) {
+  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [optimisticCompleted, setOptimisticCompleted] = useOptimistic(isCompleted);
 
   function handleToggle(checked: boolean) {
+    if (disabled) return;
     startTransition(async () => {
       setOptimisticCompleted(checked);
       const fd = new FormData();
@@ -34,19 +42,27 @@ export function DeliverableToggle({
       const res = await toggleScopeItemAction(fd);
       if (!res.ok) {
         toast.error(res.error ?? "Could not update deliverable.");
+        return;
       }
+      router.refresh();
     });
   }
 
   return (
     <label
+      title={disabled ? disabledReason : undefined}
       className={cn(
-        "flex cursor-pointer items-start gap-3 rounded-lg border border-zinc-200/80 bg-white p-3.5 transition-colors hover:bg-zinc-50/70",
+        "flex items-start gap-3 rounded-lg border border-zinc-200/80 bg-white p-3.5 transition-colors",
+        disabled
+          ? "cursor-not-allowed bg-zinc-50/60 opacity-75"
+          : "cursor-pointer hover:bg-zinc-50/70",
         isPending && "opacity-75",
       )}
     >
       <Checkbox
         checked={optimisticCompleted}
+        disabled={disabled || isPending}
+        aria-disabled={disabled}
         onCheckedChange={(checked) => handleToggle(Boolean(checked))}
         className="mt-0.5"
       />
@@ -63,6 +79,9 @@ export function DeliverableToggle({
           <p className="mt-0.5 text-xs leading-relaxed text-zinc-500">{description}</p>
         )}
       </div>
+      {isPending && (
+        <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-zinc-400" aria-hidden="true" />
+      )}
     </label>
   );
 }

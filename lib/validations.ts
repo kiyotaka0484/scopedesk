@@ -24,6 +24,13 @@ const normalizedEmail = z
   .toLowerCase()
   .pipe(z.email("Enter a valid email address"));
 
+export const passwordSchema = z
+  .string()
+  .min(8, "Use at least 8 characters")
+  .max(128, "Use 128 characters or fewer")
+  .regex(/[A-Za-z]/, "Include at least one letter")
+  .regex(/[0-9]/, "Include at least one number");
+
 export const signInSchema = z.object({
   email: normalizedEmail,
   password: z.string().min(1, "Password is required").max(128),
@@ -33,12 +40,48 @@ export const signUpSchema = z.object({
   fullName: cleanText(120).pipe(z.string().min(2, "Please enter your name")),
   agencyName: cleanText(120).optional().or(z.literal("")),
   email: normalizedEmail,
-  password: z
-    .string()
-    .min(8, "Use at least 8 characters")
-    .max(128, "Use 128 characters or fewer")
-    .regex(/[A-Za-z]/, "Include at least one letter")
-    .regex(/[0-9]/, "Include at least one number"),
+  password: passwordSchema,
+  acceptTerms: z.literal(true, {
+    error: "You must agree to the Terms of Service and Privacy Policy",
+  }),
+});
+
+export const forgotPasswordSchema = z.object({
+  email: normalizedEmail,
+});
+
+export const resetPasswordSchema = z
+  .object({
+    password: passwordSchema,
+    confirmPassword: z.string().min(1, "Please confirm your new password").max(128),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: "Passwords do not match",
+    path: ["confirmPassword"],
+  });
+
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Enter your current password").max(128),
+    newPassword: passwordSchema,
+    confirmPassword: z.string().min(1, "Please confirm your new password").max(128),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "Passwords do not match",
+    path: ["confirmPassword"],
+  })
+  .refine((data) => data.currentPassword !== data.newPassword, {
+    message: "New password must be different from your current password",
+    path: ["newPassword"],
+  });
+
+export const contactMessageSchema = z.object({
+  name: cleanText(120).pipe(z.string().min(2, "Please enter your name")),
+  email: normalizedEmail,
+  subject: cleanText(200).pipe(z.string().min(3, "Please enter a short subject")),
+  message: cleanText(5000).pipe(
+    z.string().min(10, "Please share a bit more detail (at least 10 characters)"),
+  ),
 });
 
 // ---------------------------------------------------------------------------
@@ -100,14 +143,23 @@ export const scopeItemInputSchema = z.object({
     .transform((v) => (v ? v : null)),
 });
 
+/**
+ * Strict finite numeric parser that rejects empty/whitespace strings instead of
+ * letting `z.coerce.number()` silently turn `""` into `0`.
+ */
+const requiredNumber = (requiredMsg: string, invalidMsg: string) =>
+  z
+    .union([z.number(), z.string()], { error: requiredMsg })
+    .transform((v) => (typeof v === "string" ? v.trim() : v))
+    .refine((v) => v !== "", { message: requiredMsg })
+    .transform((v) => (typeof v === "number" ? v : Number(v)))
+    .pipe(z.number({ error: invalidMsg }).finite(invalidMsg));
+
 export const milestoneInputSchema = z.object({
   id: uuidSchema.optional(),
   title: cleanText(200).pipe(z.string().min(1, "Milestone title is required")),
-  amount: z.coerce
-    .number({ error: "Enter a valid amount" })
-    .finite()
-    .min(0, "Amount cannot be negative")
-    .max(99_999_999, "Amount is too large"),
+  amount: requiredNumber("Enter a milestone amount", "Enter a valid amount")
+    .pipe(z.number().min(0, "Amount cannot be negative").max(99_999_999, "Amount is too large")),
   dueDate: z
     .string()
     .trim()
@@ -162,6 +214,7 @@ export const updateMilestoneStatusSchema = z.object({
 export const updateProjectStatusSchema = z.object({
   projectId: uuidSchema,
   status: z.enum(["draft", "sent", "approved", "completed"]),
+  forceComplete: z.boolean().optional(),
 });
 
 export const createChangeOrderSchema = z.object({
@@ -171,31 +224,31 @@ export const createChangeOrderSchema = z.object({
     .optional()
     .or(z.literal(""))
     .transform((v) => (v ? v : null)),
-  addedAmount: z.coerce
-    .number({ error: "Enter a valid amount" })
-    .finite()
-    .min(0, "Added amount cannot be negative")
-    .max(99_999_999, "Amount is too large"),
-  addedDays: z.coerce
-    .number({ error: "Enter added days" })
-    .int("Added days must be a whole number")
-    .min(0, "Added days cannot be negative")
-    .max(3650, "Added days cannot exceed 3650"),
+  addedAmount: requiredNumber("Enter the added fee", "Enter a valid amount").pipe(
+    z.number().min(0, "Added amount cannot be negative").max(99_999_999, "Amount is too large"),
+  ),
+  addedDays: requiredNumber("Enter added days (use 0 for no delay)", "Enter a whole number of days").pipe(
+    z
+      .number()
+      .int("Added days must be a whole number")
+      .min(0, "Added days cannot be negative")
+      .max(3650, "Added days cannot exceed 3650"),
+  ),
 });
 
 export const quoteChangeOrderSchema = z.object({
   changeOrderId: uuidSchema,
   projectId: uuidSchema,
-  addedAmount: z.coerce
-    .number({ error: "Enter a valid amount" })
-    .finite()
-    .min(0, "Quoted amount cannot be negative")
-    .max(99_999_999, "Amount is too large"),
-  addedDays: z.coerce
-    .number({ error: "Enter added days" })
-    .int("Added days must be a whole number")
-    .min(0, "Added days cannot be negative")
-    .max(3650, "Added days cannot exceed 3650"),
+  addedAmount: requiredNumber("Enter the quoted fee", "Enter a valid amount").pipe(
+    z.number().min(0, "Quoted amount cannot be negative").max(99_999_999, "Amount is too large"),
+  ),
+  addedDays: requiredNumber("Enter added days (use 0 for no delay)", "Enter a whole number of days").pipe(
+    z
+      .number()
+      .int("Added days must be a whole number")
+      .min(0, "Added days cannot be negative")
+      .max(3650, "Added days cannot exceed 3650"),
+  ),
 });
 
 // ---------------------------------------------------------------------------
@@ -263,6 +316,8 @@ export type ProposalInput = z.input<typeof proposalInputSchema>;
 export type ProfileSettingsInput = z.input<typeof profileSettingsSchema>;
 export type CreateChangeOrderInput = z.input<typeof createChangeOrderSchema>;
 export type QuoteChangeOrderInput = z.input<typeof quoteChangeOrderSchema>;
+export type ChangePasswordInput = z.input<typeof changePasswordSchema>;
+export type ContactMessageInput = z.input<typeof contactMessageSchema>;
 export type DraftedScope = z.output<typeof aiDraftOutputSchema>;
 
 export type FieldErrors = Record<string, string[]>;
@@ -270,6 +325,26 @@ export type FieldErrors = Record<string, string[]>;
 /** Flattens a ZodError into `{ field: [messages] }`. */
 export function fieldErrorsFrom(error: z.ZodError): FieldErrors {
   return z.flattenError(error).fieldErrors as FieldErrors;
+}
+
+/**
+ * Extracts both top-level (`milestones`) and nested dot-path
+ * (`milestones.0.amount`) error keys from a ZodError so multi-row forms can
+ * highlight, clear, and focus the exact invalid field.
+ */
+export function indexedFieldErrorsFrom(error: z.ZodError): FieldErrors {
+  const out: FieldErrors = {};
+  for (const issue of error.issues) {
+    if (issue.path.length === 0) continue;
+    const fullKey = issue.path.map(String).join(".");
+    out[fullKey] = [...(out[fullKey] ?? []), issue.message];
+
+    const rootKey = String(issue.path[0]);
+    if (rootKey !== fullKey) {
+      out[rootKey] = [...(out[rootKey] ?? []), issue.message];
+    }
+  }
+  return out;
 }
 
 /** Only allow same-origin relative redirects (prevents open redirects). */

@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useOptimistic, useState, useTransition } from "react";
 import {
   ArrowUpRight,
   Copy,
   FolderKanban,
+  Loader2,
   Lock,
   Search,
   X,
@@ -23,7 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatCurrency, formatDateTime } from "@/lib/format";
 import { contractTotal, deliverableProgress } from "@/lib/projects";
 import { cn } from "@/lib/utils";
 import type {
@@ -48,6 +49,12 @@ const FILTER_OPTIONS: { value: "all" | ProjectStatus; label: string }[] = [
   { value: "completed", label: "Completed" },
 ];
 
+type OptimisticListItem = ProjectWithRelations & { __optimistic?: boolean };
+
+type OptimisticProjectsAction =
+  | { type: "delete"; id: string }
+  | { type: "duplicate"; source: ProjectWithRelations; tempId: string };
+
 export function ProjectsList({
   projects,
   atProjectLimit = false,
@@ -62,16 +69,53 @@ export function ProjectsList({
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [, startDuplicateTransition] = useTransition();
 
-  function handleDuplicate(projectId: string) {
+  const [optimisticProjects, dispatchOptimistic] = useOptimistic<
+    OptimisticListItem[],
+    OptimisticProjectsAction
+  >(projects, (state, action) => {
+    if (action.type === "delete") {
+      return state.filter((p) => p.id !== action.id);
+    }
+    const copyTitle = `${action.source.title} (Copy)`.slice(0, 200);
+    const optimisticCopy: OptimisticListItem = {
+      ...action.source,
+      id: action.tempId,
+      title: copyTitle,
+      status: "draft",
+      approved_by_name: null,
+      approved_at: null,
+      locked_at: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      scope_items: action.source.scope_items.map((item) => ({
+        ...item,
+        is_completed: false,
+      })),
+      milestones: action.source.milestones.map((m) => ({
+        ...m,
+        status: "pending",
+      })),
+      change_orders: [],
+      __optimistic: true,
+    };
+    return [optimisticCopy, ...state];
+  });
+
+  function handleDuplicate(project: ProjectWithRelations) {
     if (atProjectLimit) {
       setUpgradeOpen(true);
       return;
     }
 
-    setDuplicatingId(projectId);
+    setDuplicatingId(project.id);
     startDuplicateTransition(async () => {
       try {
-        const res = await duplicateProjectAction(projectId);
+        dispatchOptimistic({
+          type: "duplicate",
+          source: project,
+          tempId: `optimistic-copy-${project.id}`,
+        });
+        const res = await duplicateProjectAction(project.id);
         if (!res.ok) {
           if (res.code === "PLAN_LIMIT_PROJECTS") setUpgradeOpen(true);
           toast.error(res.error ?? "Could not duplicate proposal.");
@@ -88,19 +132,19 @@ export function ProjectsList({
 
   const counts = useMemo(() => {
     const map: Record<"all" | ProjectStatus, number> = {
-      all: projects.length,
+      all: optimisticProjects.length,
       draft: 0,
       sent: 0,
       approved: 0,
       completed: 0,
     };
-    for (const p of projects) map[p.status] += 1;
+    for (const p of optimisticProjects) map[p.status] += 1;
     return map;
-  }, [projects]);
+  }, [optimisticProjects]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return projects.filter((p) => {
+    return optimisticProjects.filter((p) => {
       if (statusFilter !== "all" && p.status !== statusFilter) return false;
       if (!q) return true;
       return (
@@ -109,30 +153,54 @@ export function ProjectsList({
         (p.client_email?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [projects, query, statusFilter]);
+  }, [optimisticProjects, query, statusFilter]);
 
-  if (projects.length === 0) {
+  const isFiltered = statusFilter !== "all" || query.trim().length > 0;
+  const totalCount = optimisticProjects.length;
+  const filteredCount = filtered.length;
+
+  const sectionHeading = (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-sm font-semibold text-zinc-900">
+        Client Proposals &amp; Projects
+        {totalCount > 0 && !isFiltered && (
+          <span className="tabular ml-1.5 font-normal text-zinc-500">({totalCount})</span>
+        )}
+        {totalCount > 0 && isFiltered && (
+          <span className="tabular ml-1.5 font-normal text-zinc-500">
+            · Showing {filteredCount} of {totalCount}
+          </span>
+        )}
+      </h2>
+    </div>
+  );
+
+  if (optimisticProjects.length === 0) {
     return (
-      <Card className="border-dashed border-zinc-300 bg-white shadow-none">
-        <CardContent className="flex flex-col items-center justify-center px-6 py-14 text-center">
-          <div className="flex size-10 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50">
-            <FolderKanban className="size-5 text-zinc-500" />
-          </div>
-          <h3 className="mt-4 text-base font-semibold text-zinc-950">No proposals yet</h3>
-          <p className="mt-1 max-w-md text-sm text-zinc-600">
-            Create your first proposal with deliverables, an explicit out-of-scope shield, and
-            payment milestones—or paste a messy client brief into the AI Scope Drafter.
-          </p>
-          <div className="mt-5">
-            <NewProposalButton atProjectLimit={atProjectLimit} />
-          </div>
-        </CardContent>
-      </Card>
+      <div className="space-y-3">
+        {sectionHeading}
+        <Card className="border-dashed border-zinc-300 bg-white shadow-none">
+          <CardContent className="flex flex-col items-center justify-center px-6 py-14 text-center">
+            <div className="flex size-10 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50">
+              <FolderKanban className="size-5 text-zinc-500" />
+            </div>
+            <h3 className="mt-4 text-base font-semibold text-zinc-950">No proposals yet</h3>
+            <p className="mt-1 max-w-md text-sm text-zinc-600">
+              Create your first proposal with deliverables, an explicit out-of-scope shield, and
+              payment milestones—or paste a messy client brief into the AI Scope Drafter.
+            </p>
+            <div className="mt-5">
+              <NewProposalButton atProjectLimit={atProjectLimit} />
+            </div>
+          </CardContent>
+        </Card>
+      </div>
     );
   }
 
   return (
     <div className="space-y-4">
+      {sectionHeading}
       <UpgradePlanModal
         open={upgradeOpen}
         onOpenChange={setUpgradeOpen}
@@ -156,14 +224,16 @@ export function ProjectsList({
                 )}
               >
                 <span>{opt.label}</span>
-                <span
-                  className={cn(
-                    "tabular rounded-full px-1.5 py-0.2 text-[11px]",
-                    active ? "bg-white/15 text-white" : "bg-zinc-100 text-zinc-600",
-                  )}
-                >
-                  {counts[opt.value]}
-                </span>
+                {counts[opt.value] > 0 && (
+                  <span
+                    className={cn(
+                      "tabular rounded-full px-1.5 py-0.2 text-[11px]",
+                      active ? "bg-white/15 text-white" : "bg-zinc-100 text-zinc-600",
+                    )}
+                  >
+                    {counts[opt.value]}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -225,22 +295,42 @@ export function ProjectsList({
             ).length;
             const isPublic = project.status !== "draft";
 
+            const isOptimistic = Boolean(project.__optimistic);
+
             return (
               <Card
                 key={project.id}
-                className="border-zinc-200/90 bg-white shadow-2xs transition-colors hover:border-zinc-300"
+                className={cn(
+                  "border-zinc-200/90 bg-white shadow-2xs transition-colors hover:border-zinc-300",
+                  isOptimistic && "border-indigo-200 bg-indigo-50/30 opacity-80",
+                )}
               >
                 <CardContent className="p-5">
                   <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Link
-                          href={`/dashboard/projects/${project.id}`}
-                          className="text-base font-semibold text-zinc-950 hover:text-primary"
-                        >
-                          {project.title}
-                        </Link>
+                        {isOptimistic ? (
+                          <span className="text-base font-semibold text-zinc-900">
+                            {project.title}
+                          </span>
+                        ) : (
+                          <Link
+                            href={`/dashboard/projects/${project.id}`}
+                            className="text-base font-semibold text-zinc-950 hover:text-primary"
+                          >
+                            {project.title}
+                          </Link>
+                        )}
                         <ProjectStatusBadge status={project.status} />
+                        {isOptimistic && (
+                          <Badge
+                            variant="outline"
+                            className="border-indigo-200 bg-white text-indigo-700"
+                          >
+                            <Loader2 className="mr-1 size-3 animate-spin" />
+                            Creating copy…
+                          </Badge>
+                        )}
                         {pendingCos > 0 && (
                           <Badge
                             variant="outline"
@@ -254,7 +344,7 @@ export function ProjectsList({
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
                         <span className="font-medium text-zinc-700">{project.client_name}</span>
                         <span>·</span>
-                        <span>Created {formatDate(project.created_at)}</span>
+                        <span>Created {formatDateTime(project.created_at)}</span>
                         {project.approved_by_name && (
                           <>
                             <span>·</span>
@@ -288,14 +378,16 @@ export function ProjectsList({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Link
-                          href={`/dashboard/projects/${project.id}`}
-                          className={buttonVariants({ variant: "default", size: "sm" })}
-                        >
-                          Open
-                        </Link>
+                        {!isOptimistic && (
+                          <Link
+                            href={`/dashboard/projects/${project.id}`}
+                            className={buttonVariants({ variant: "default", size: "sm" })}
+                          >
+                            Open
+                          </Link>
+                        )}
 
-                        {isPublic && (
+                        {isPublic && !isOptimistic && (
                           <>
                             <Link
                               href={`/p/${project.public_slug}`}
@@ -310,24 +402,35 @@ export function ProjectsList({
                           </>
                         )}
 
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={duplicatingId === project.id}
-                          onClick={() => handleDuplicate(project.id)}
-                          aria-label={`Duplicate ${project.title}`}
-                        >
-                          <Copy className="size-3.5" />
-                          <span className="hidden sm:inline">
-                            {duplicatingId === project.id ? "Copying..." : "Duplicate"}
-                          </span>
-                        </Button>
+                        {!isOptimistic && (
+                          <>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={duplicatingId === project.id}
+                              onClick={() => handleDuplicate(project)}
+                              aria-label={`Duplicate ${project.title}`}
+                            >
+                              {duplicatingId === project.id ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                <Copy className="size-3.5" />
+                              )}
+                              <span className="hidden sm:inline">
+                                {duplicatingId === project.id ? "Duplicating…" : "Duplicate"}
+                              </span>
+                            </Button>
 
-                        <DeleteProjectDialog
-                          projectId={project.id}
-                          projectTitle={project.title}
-                        />
+                            <DeleteProjectDialog
+                              projectId={project.id}
+                              projectTitle={project.title}
+                              onOptimisticDelete={() =>
+                                dispatchOptimistic({ type: "delete", id: project.id })
+                              }
+                            />
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>

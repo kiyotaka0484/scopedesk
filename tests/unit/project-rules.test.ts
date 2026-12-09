@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  canSetMilestoneStatus,
+  canToggleDeliverable,
+  evaluateProjectCompletion,
+  formatAuditEventForTimeline,
+} from "@/lib/project-rules";
+import type { AuditEventType } from "@/types/database";
+
+const UUID_REGEX = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+describe("project state rules", () => {
+  it("blocks deliverable completion while project is draft or sent", () => {
+    expect(canToggleDeliverable("draft").ok).toBe(false);
+    expect(canToggleDeliverable("sent").ok).toBe(false);
+    expect(canToggleDeliverable("approved")).toEqual({ ok: true });
+    expect(canToggleDeliverable("completed")).toEqual({ ok: true });
+  });
+
+  it("blocks marking milestones Paid while project is unsigned", () => {
+    expect(canSetMilestoneStatus("draft", "paid").ok).toBe(false);
+    expect(canSetMilestoneStatus("sent", "paid").ok).toBe(false);
+    expect(canSetMilestoneStatus("draft", "pending")).toEqual({ ok: true });
+    expect(canSetMilestoneStatus("sent", "in_progress")).toEqual({ ok: true });
+    expect(canSetMilestoneStatus("approved", "paid")).toEqual({ ok: true });
+    expect(canSetMilestoneStatus("completed", "paid")).toEqual({ ok: true });
+  });
+
+  it("requires approved status and warns/requires override when marking incomplete or unpaid projects completed", () => {
+    expect(
+      evaluateProjectCompletion({
+        status: "sent",
+        deliverablesDone: 3,
+        deliverablesTotal: 3,
+        paidTotal: 10000,
+        contractTotal: 10000,
+        unpaidMilestones: 0,
+      }),
+    ).toMatchObject({ canTransition: false });
+
+    const clean = evaluateProjectCompletion({
+      status: "approved",
+      deliverablesDone: 4,
+      deliverablesTotal: 4,
+      paidTotal: 12500,
+      contractTotal: 12500,
+      unpaidMilestones: 0,
+    });
+    expect(clean).toMatchObject({
+      canTransition: true,
+      incompleteDeliverables: 0,
+      unpaidAmount: 0,
+      hasWarnings: false,
+      needsOverride: false,
+    });
+
+    const incomplete = evaluateProjectCompletion({
+      status: "approved",
+      deliverablesDone: 2,
+      deliverablesTotal: 5,
+      paidTotal: 5000,
+      contractTotal: 12500,
+      unpaidMilestones: 2,
+    });
+    expect(incomplete).toMatchObject({
+      canTransition: true,
+      incompleteDeliverables: 3,
+      unpaidAmount: 7500,
+      unpaidMilestones: 2,
+      hasWarnings: true,
+      needsOverride: true,
+    });
+  });
+
+  it("formats all audit event types with human labels and never exposes raw UUIDs", () => {
+    const types: AuditEventType[] = [
+      "sent",
+      "viewed",
+      "approved",
+      "completed",
+      "change_requested",
+      "change_quoted",
+      "change_approved",
+      "change_rejected",
+    ];
+
+    for (const eventType of types) {
+      const formatted = formatAuditEventForTimeline({
+        event_type: eventType,
+        actor_name: "Northstar Studio",
+        document_hash: eventType === "approved" ? "a".repeat(64) : null,
+        metadata: {
+          change_order_id: "550e8400-e29b-41d4-a716-446655440000",
+          title: "Seasonal packaging label set",
+          added_amount: 1850,
+          added_days: 6,
+          currency: "USD",
+          client_name: "Northwind Coffee Co.",
+          deliverables_done: 5,
+          deliverables_total: 5,
+        },
+      });
+
+      const joined = [
+        formatted.label,
+        formatted.actorLabel ?? "",
+        ...formatted.detailLines,
+        formatted.verificationNote ?? "",
+      ].join(" ");
+
+      expect(formatted.label.length).toBeGreaterThan(3);
+      expect(joined).not.toMatch(UUID_REGEX);
+    }
+
+    const quoted = formatAuditEventForTimeline({
+      event_type: "change_quoted",
+      actor_name: "Northstar Studio",
+      document_hash: null,
+      metadata: {
+        title: "Add FAQ page",
+        added_amount: 650,
+        added_days: 2,
+        currency: "USD",
+      },
+    });
+    expect(quoted.label).toBe("Change order quote published");
+    expect(quoted.detailLines[0]).toContain("Add FAQ page");
+    expect(quoted.detailLines[0]).toContain("$650.00");
+    expect(quoted.detailLines[0]).toContain("+2 days");
+  });
+});

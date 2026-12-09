@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
   Ban,
@@ -16,7 +17,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { Logo } from "@/components/brand/logo";
 import {
   ChangeOrderStatusBadge,
   MilestoneStatusBadge,
@@ -33,6 +33,7 @@ import { approvedExtraDays, contractTotal, deliverableProgress } from "@/lib/pro
 import type { ApiResult, PortalSignatureEvent, PublicProject } from "@/types/portal";
 
 export function ClientPortal({ initialData }: { initialData: PublicProject }) {
+  const router = useRouter();
   const [data, setData] = useState<PublicProject>(initialData);
 
   // Proposal signature state
@@ -105,6 +106,7 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
           : (prev.signature_events ?? []),
       }));
       setReqName(json.data.approved_by_name);
+      router.refresh();
       toast.success("Proposal signed and scope locked.");
     } catch {
       toast.error("Network error while recording signature.");
@@ -141,13 +143,18 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
       setData((prev) => ({
         ...prev,
         change_orders: prev.change_orders.map((co) => (co.id === orderId ? json.data! : co)),
+        milestones:
+          json.milestone && !prev.milestones.some((m) => m.id === json.milestone!.id)
+            ? [...prev.milestones, json.milestone]
+            : prev.milestones,
         signature_events: json.signatureEvent
           ? [...(prev.signature_events ?? []), json.signatureEvent]
           : (prev.signature_events ?? []),
       }));
+      router.refresh();
       toast.success(
         decision === "approved"
-          ? "Change order approved and added to contract total."
+          ? "Change order approved and added to contract total and payment schedule."
           : "Change order declined.",
       );
     } catch {
@@ -185,6 +192,7 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
       setReqTitle("");
       setReqDescription("");
       setShowRequestForm(false);
+      router.refresh();
       toast.success("Change request sent to the agency for quoting.");
     } catch {
       toast.error("Network error while submitting change request.");
@@ -194,7 +202,7 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-50/70 print:bg-white">
+    <div className="flex flex-1 flex-col bg-zinc-50/70 print:bg-white">
       <div className="h-1.5 w-full" style={{ backgroundColor: brandColor }} />
 
       <header className="border-b border-zinc-200 bg-white">
@@ -432,7 +440,7 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
             <CardContent>
               <form onSubmit={handleApproveProposal} className="space-y-4">
                 <div className="space-y-1.5">
-                  <Label htmlFor="portal-signer-name">Your full name (signature)</Label>
+                  <Label htmlFor="portal-signer-name">Your full name (electronic signature)</Label>
                   <Input
                     id="portal-signer-name"
                     value={signerName}
@@ -443,6 +451,9 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
                     maxLength={160}
                     className="h-9 max-w-md"
                   />
+                  <p className="text-xs text-zinc-500">
+                    By typing your name you agree this is your electronic signature.
+                  </p>
                 </div>
 
                 <label className="flex cursor-pointer items-start gap-2.5 text-sm text-zinc-700">
@@ -460,19 +471,36 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
                   </span>
                 </label>
 
-                <Button type="submit" disabled={signing} className="h-9 px-5 font-medium">
-                  {signing ? (
-                    <>
-                      <Loader2 className="size-4 animate-spin" />
-                      Recording signature...
-                    </>
-                  ) : (
-                    <>
-                      <Lock className="size-4" />
-                      Approve &amp; Lock Scope
-                    </>
-                  )}
-                </Button>
+                <span
+                  title={
+                    !agreed || signerName.trim().length < 2
+                      ? "Type your full name and check the agreement box above to sign"
+                      : undefined
+                  }
+                  className={
+                    !agreed || signerName.trim().length < 2
+                      ? "inline-flex cursor-not-allowed"
+                      : "inline-flex"
+                  }
+                >
+                  <Button
+                    type="submit"
+                    disabled={signing || !agreed || signerName.trim().length < 2}
+                    className="h-9 px-5 font-medium"
+                  >
+                    {signing ? (
+                      <>
+                        <Loader2 className="size-4 animate-spin" />
+                        Recording signature...
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="size-4" />
+                        Approve &amp; Lock Scope
+                      </>
+                    )}
+                  </Button>
+                </span>
               </form>
             </CardContent>
           </Card>
@@ -610,7 +638,7 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
                             {co.requested_by === "client"
                               ? `Requested by ${co.requester_name || "client"}`
                               : "Proposed by agency"}{" "}
-                            · {formatDate(co.created_at)}
+                            · {formatDateTime(co.created_at)}
                             {co.approved_by_name &&
                               ` · ${co.status === "approved" ? "Approved" : "Declined"} by ${co.approved_by_name}`}
                           </p>
@@ -684,7 +712,8 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
                     Signature Certificate
                   </CardTitle>
                   <CardDescription>
-                    Cryptographic audit record of the locked agreement and subsequent decisions.
+                    Timestamped SHA-256 audit record of the signed scope and subsequent change-order
+                    decisions.
                   </CardDescription>
                 </div>
                 <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
@@ -769,13 +798,6 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
           </Card>
         )}
       </main>
-
-      <footer className="no-print border-t border-zinc-200/80 bg-white py-6">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 text-xs text-zinc-500 sm:px-6">
-          <Logo className="text-zinc-700" />
-          <span>Protected by ScopeDesk · Audit-ready client approval record</span>
-        </div>
-      </footer>
     </div>
   );
 }

@@ -191,7 +191,7 @@ export async function POST(request: NextRequest) {
       ok: true,
       mode: "demo_template",
       provider: "fallback",
-      notice: "Live LLM request failed; generated using Demo Template Mode instead.",
+      notice: "Live AI request was unavailable; generated a smart template draft instead.",
       data,
     });
   }

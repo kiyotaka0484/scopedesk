@@ -29,18 +29,16 @@ function firstParam(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
 }
 
-function SupabaseSetupNotice() {
+function WorkspaceSetupNotice() {
   return (
     <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900">
       <div className="flex items-start gap-2">
         <Info className="mt-0.5 size-4 shrink-0 text-amber-600" />
         <div>
-          <p className="font-medium">Supabase environment variables required</p>
+          <p className="font-medium">Workspace setup incomplete</p>
           <p className="mt-0.5 text-amber-800">
-            Copy <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">.env.example</code> to{" "}
-            <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">.env.local</code>, add your
-            Supabase keys, and run{" "}
-            <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">supabase/schema.sql</code>.
+            Authentication and database connections are not configured on this deployment yet.
+            Please contact the workspace administrator.
           </p>
         </div>
       </div>
@@ -74,7 +72,7 @@ async function LoginCard({ searchParams }: { searchParams: SearchParams }) {
       </CardHeader>
 
       <CardContent>
-        {!supabaseReady && <SupabaseSetupNotice />}
+        {!supabaseReady && <WorkspaceSetupNotice />}
         <LoginForm
           nextPath={nextPath}
           initialError={initialError}

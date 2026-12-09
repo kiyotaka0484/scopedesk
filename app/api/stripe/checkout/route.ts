@@ -63,8 +63,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         ok: false,
-        error:
-          "Stripe is not configured on this server. Add STRIPE_SECRET_KEY or use Demo Mode simulation.",
+        error: "Billing is not enabled on this deployment.",
       },
       { status: 503 },
     );

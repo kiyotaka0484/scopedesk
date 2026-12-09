@@ -2,33 +2,26 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Check } from "lucide-react";
+import { ArrowRight, Check } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  FREE_PLAN_FEATURES,
+  PRO_ANNUAL_MONTHLY_PRICE_USD,
+  PRO_MONTHLY_PRICE_USD,
+  PRO_PLAN_FEATURES,
+} from "@/lib/plans";
 import { cn } from "@/lib/utils";
 
-const FREE_FEATURES = [
-  "Up to 3 active client proposals",
-  "Scope-Creep Shield (deliverables + exclusions)",
-  "Shareable Client Approval Portal",
-  "Timestamped electronic scope lock",
-  "1 change order per project",
-];
-
-const PRO_FEATURES = [
-  "Unlimited active proposals & archives",
-  "Unlimited priced change orders",
-  "Custom agency brand color & portal header",
-  "Milestone payment status tracking",
-  "AI scope & out-of-scope brief drafter",
-  "Priority email support",
-];
-
-export function PricingSection() {
+export function PricingSection({ signedIn = false }: { signedIn?: boolean }) {
   const [annual, setAnnual] = useState(true);
-  const proPrice = annual ? 23 : 29;
+  const proPrice = annual ? PRO_ANNUAL_MONTHLY_PRICE_USD : PRO_MONTHLY_PRICE_USD;
+  const cycleParam = annual ? "annual" : "monthly";
+  const proHref = signedIn
+    ? `/dashboard/billing?plan=pro&cycle=${cycleParam}`
+    : `/signup?plan=pro&cycle=${cycleParam}`;
 
   return (
     <section id="pricing" className="border-t border-zinc-200/80 bg-zinc-50/60 py-20 sm:py-24">
@@ -98,7 +91,7 @@ export function PricingSection() {
 
               <CardContent className="pt-2">
                 <ul className="space-y-3 text-sm text-zinc-700">
-                  {FREE_FEATURES.map((feature) => (
+                  {FREE_PLAN_FEATURES.map((feature) => (
                     <li key={feature} className="flex items-start gap-2.5">
                       <Check className="mt-0.5 size-4 shrink-0 text-emerald-600" />
                       <span>{feature}</span>
@@ -110,10 +103,10 @@ export function PricingSection() {
 
             <CardFooter className="border-t border-zinc-100 bg-white pt-5">
               <Link
-                href="/signup"
+                href={signedIn ? "/dashboard" : "/signup"}
                 className={cn(buttonVariants({ variant: "outline" }), "h-9 w-full font-medium")}
               >
-                Start free
+                {signedIn ? "Go to Dashboard" : "Start free"}
               </Link>
             </CardFooter>
           </Card>
@@ -146,7 +139,7 @@ export function PricingSection() {
 
               <CardContent className="pt-2">
                 <ul className="space-y-3 text-sm text-zinc-700">
-                  {PRO_FEATURES.map((feature) => (
+                  {PRO_PLAN_FEATURES.map((feature) => (
                     <li key={feature} className="flex items-start gap-2.5">
                       <Check className="mt-0.5 size-4 shrink-0 text-primary" />
                       <span>{feature}</span>
@@ -158,20 +151,29 @@ export function PricingSection() {
 
             <CardFooter className="flex flex-col gap-2 border-t border-zinc-100 bg-white pt-5">
               <Link
-                href="/signup"
+                href={proHref}
                 className={cn(buttonVariants({ variant: "default" }), "h-9 w-full font-medium")}
               >
-                Get started with Pro
-              </Link>
-              <Link
-                href="/login?demo=1"
-                className={cn(
-                  buttonVariants({ variant: "ghost", size: "sm" }),
-                  "w-full text-xs text-zinc-600",
+                {signedIn ? (
+                  <>
+                    Go to Pro Billing
+                    <ArrowRight className="size-3.5" />
+                  </>
+                ) : (
+                  "Get started with Pro"
                 )}
-              >
-                Or try the one-click interactive demo
               </Link>
+              {!signedIn && (
+                <Link
+                  href="/login?demo=1"
+                  className={cn(
+                    buttonVariants({ variant: "ghost", size: "sm" }),
+                    "w-full text-xs text-zinc-600",
+                  )}
+                >
+                  Or try the one-click interactive demo
+                </Link>
+              )}
             </CardFooter>
           </Card>
         </div>

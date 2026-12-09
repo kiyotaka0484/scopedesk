@@ -1,12 +1,14 @@
 "use client";
 
-import { useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { useOptimistic, useTransition } from "react";
 import { Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { updateMilestoneStatusAction } from "@/app/dashboard/actions";
 import { MilestoneStatusBadge } from "@/components/project/status-badge";
 import { Button } from "@/components/ui/button";
+import { UNSIGNED_MILESTONE_PAID_REASON } from "@/lib/project-rules";
 import type { MilestoneStatus } from "@/types/database";
 
 export function MilestoneStatusControl({
@@ -14,16 +16,30 @@ export function MilestoneStatusControl({
   projectId,
   status,
   canEdit,
+  canMarkPaid = true,
+  markPaidDisabledReason = UNSIGNED_MILESTONE_PAID_REASON,
 }: {
   milestoneId: string;
   projectId: string;
   status: MilestoneStatus;
   canEdit: boolean;
+  canMarkPaid?: boolean;
+  markPaidDisabledReason?: string;
 }) {
+  const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [optimisticStatus, setOptimisticStatus] = useOptimistic<MilestoneStatus, MilestoneStatus>(
+    status,
+    (_current, next) => next,
+  );
 
   function setStatus(nextStatus: MilestoneStatus) {
+    if (nextStatus === "paid" && !canMarkPaid) {
+      toast.error(markPaidDisabledReason);
+      return;
+    }
     startTransition(async () => {
+      setOptimisticStatus(nextStatus);
       const res = await updateMilestoneStatusAction({
         milestoneId,
         projectId,
@@ -33,6 +49,7 @@ export function MilestoneStatusControl({
         toast.error(res.error ?? "Could not update milestone status.");
         return;
       }
+      router.refresh();
       toast.success(
         nextStatus === "paid" ? "Milestone marked as paid." : "Milestone status updated.",
       );
@@ -40,39 +57,56 @@ export function MilestoneStatusControl({
   }
 
   if (!canEdit) {
-    return <MilestoneStatusBadge status={status} />;
+    return <MilestoneStatusBadge status={optimisticStatus} />;
   }
 
   return (
     <div className="flex items-center gap-2">
       <select
         aria-label="Milestone status"
-        value={status}
+        value={optimisticStatus}
         disabled={isPending}
+        title={!canMarkPaid ? markPaidDisabledReason : undefined}
         onChange={(e) => setStatus(e.target.value as MilestoneStatus)}
         className="h-7 rounded-md border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
       >
         <option value="pending">Pending</option>
         <option value="in_progress">In progress</option>
-        <option value="paid">Paid</option>
+        <option value="paid" disabled={!canMarkPaid}>
+          {canMarkPaid ? "Paid" : "Paid (sign proposal first)"}
+        </option>
       </select>
 
-      {status !== "paid" && (
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          disabled={isPending}
-          onClick={() => setStatus("paid")}
-          className="border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100"
+      {isPending && optimisticStatus === "paid" && (
+        <Loader2 className="size-3.5 animate-spin text-emerald-600" aria-label="Updating milestone" />
+      )}
+
+      {optimisticStatus !== "paid" && (
+        <span
+          title={!canMarkPaid ? markPaidDisabledReason : "Mark milestone as paid"}
+          className={!canMarkPaid ? "inline-flex cursor-not-allowed" : "inline-flex"}
         >
-          {isPending ? (
-            <Loader2 className="size-3 animate-spin" />
-          ) : (
-            <Check className="size-3" />
-          )}
-          Mark Paid
-        </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={isPending || !canMarkPaid}
+            onClick={() => setStatus("paid")}
+            className="border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100 disabled:pointer-events-none"
+          >
+            {isPending ? (
+              <>
+                <Loader2 className="size-3 animate-spin" />
+                Saving…
+              </>
+            ) : (
+              <>
+                <Check className="size-3" />
+                Mark Paid
+              </>
+            )}
+          </Button>
+        </span>
       )}
     </div>
   );

@@ -45,9 +45,11 @@ type DraftApiResponse =
 
 export function AiScopeDrafterModal({
   currency,
+  isDemo = false,
   onApply,
 }: {
   currency: string;
+  isDemo?: boolean;
   onApply: (draft: DraftedScope) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -185,7 +187,7 @@ export function AiScopeDrafterModal({
                 >
                   {result.mode === "live_llm"
                     ? `Live AI (${result.provider})`
-                    : "Running in Demo Template Mode — add AI_API_KEY for live LLM generation"}
+                    : "Smart template draft — review and edit before sending"}
                 </Badge>
               )}
             </div>
@@ -193,6 +195,19 @@ export function AiScopeDrafterModal({
 
           {result && (
             <div className="space-y-4 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
+              {isDemo && result.mode === "demo_template" && (
+                <details className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-600">
+                  <summary className="cursor-pointer font-medium text-zinc-800 select-none">
+                    For buyers: enabling live AI drafting
+                  </summary>
+                  <p className="mt-1.5 leading-relaxed">
+                    This sandbox uses ScopeDesk&apos;s built-in smart template engine so the demo
+                    works instantly without external API usage. When deploying your own instance,
+                    connect an OpenAI or Gemini key using the AI provider section in the README to
+                    switch automatically to live LLM drafting.
+                  </p>
+                </details>
+              )}
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-200/80 pb-3">
                 <div>
                   <p className="text-xs font-medium text-zinc-500">
@@ -214,7 +229,8 @@ export function AiScopeDrafterModal({
                 <div className="rounded-lg border border-zinc-200 bg-white p-3">
                   <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
                     <CheckCircle2 className="size-3.5 text-primary" />
-                    Deliverables ({result.data.deliverables.length})
+                    Deliverables
+                    {result.data.deliverables.length > 0 && ` (${result.data.deliverables.length})`}
                   </p>
                   <ul className="space-y-1.5 text-xs text-zinc-700">
                     {result.data.deliverables.map((d, i) => (
@@ -228,7 +244,8 @@ export function AiScopeDrafterModal({
                 <div className="rounded-lg border border-amber-200/80 bg-amber-50/40 p-3">
                   <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
                     <ShieldCheck className="size-3.5 text-amber-600" />
-                    Out-of-Scope Shield ({result.data.outOfScope.length})
+                    Out-of-Scope Shield
+                    {result.data.outOfScope.length > 0 && ` (${result.data.outOfScope.length})`}
                   </p>
                   <ul className="space-y-1.5 text-xs text-zinc-700">
                     {result.data.outOfScope.map((o, i) => (
@@ -247,9 +264,14 @@ export function AiScopeDrafterModal({
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Close
             </Button>
-            <Button type="button" disabled={!result} onClick={handleApply}>
-              Apply to Proposal
-            </Button>
+            <span
+              title={!result ? "Generate a structured scope draft first" : undefined}
+              className={!result ? "inline-flex cursor-not-allowed" : "inline-flex"}
+            >
+              <Button type="button" disabled={!result} onClick={handleApply}>
+                Apply to Proposal
+              </Button>
+            </span>
           </DialogFooter>
         </DialogContent>
       </Dialog>

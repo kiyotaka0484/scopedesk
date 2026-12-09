@@ -16,6 +16,7 @@ import {
   FREE_MAX_ACTIVE_PROJECTS,
   FREE_MAX_CHANGE_ORDERS_PER_PROJECT,
   PRO_MONTHLY_PRICE_USD,
+  PRO_PLAN_FEATURES,
 } from "@/lib/plans";
 
 export type UpgradeReason = "projects" | "change_orders" | "branding";
@@ -35,13 +36,6 @@ const REASON_COPY: Record<UpgradeReason, { title: string; description: string }>
       "Upgrade to ScopeDesk Pro to customize the accent color on your shareable Client Approval Portals.",
   },
 };
-
-const PRO_HIGHLIGHTS = [
-  "Unlimited active client proposals & projects",
-  "Unlimited priced change orders per project",
-  "Custom agency brand color on client portals",
-  "AI Scope Drafter + priority support",
-];
 
 export function UpgradePlanModal({
   open,
@@ -69,7 +63,7 @@ export function UpgradePlanModal({
         <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
           <p className="text-xs font-semibold text-zinc-900">Included with Pro</p>
           <ul className="mt-2.5 space-y-2 text-xs text-zinc-700">
-            {PRO_HIGHLIGHTS.map((item) => (
+            {PRO_PLAN_FEATURES.map((item) => (
               <li key={item} className="flex items-start gap-2">
                 <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
                 <span>{item}</span>

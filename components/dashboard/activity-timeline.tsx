@@ -2,51 +2,56 @@ import {
   CheckCircle2,
   Eye,
   FilePlus2,
+  Flag,
   History,
   Lock,
+  Receipt,
   Send,
+  ShieldCheck,
   XCircle,
 } from "lucide-react";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatUtcTimestamp } from "@/lib/format";
+import { formatAuditEventForTimeline } from "@/lib/project-rules";
 import type { AuditEvent, AuditEventType } from "@/types/database";
 
-const EVENT_CONFIG: Record<
+const EVENT_VISUALS: Record<
   AuditEventType,
   {
-    label: string;
     icon: typeof Lock;
     badgeClass: string;
   }
 > = {
   sent: {
-    label: "Proposal sent to client",
     icon: Send,
     badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
   },
   viewed: {
-    label: "Client portal viewed",
     icon: Eye,
     badgeClass: "bg-zinc-100 text-zinc-700 border-zinc-200",
   },
   approved: {
-    label: "Scope signed & locked",
     icon: Lock,
     badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
   },
+  completed: {
+    icon: Flag,
+    badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  },
   change_requested: {
-    label: "Client requested additional work",
     icon: FilePlus2,
     badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
   },
+  change_quoted: {
+    icon: Receipt,
+    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  },
   change_approved: {
-    label: "Change order approved",
     icon: CheckCircle2,
     badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
   },
   change_rejected: {
-    label: "Change order declined",
     icon: XCircle,
     badgeClass: "bg-red-50 text-red-700 border-red-200",
   },
@@ -61,7 +66,8 @@ export function ActivityTimeline({ events }: { events: AuditEvent[] }) {
           Activity &amp; Audit Trail
         </CardTitle>
         <CardDescription>
-          Tamper-evident record of proposal views, client signatures, and change-order decisions.
+          Tamper-evident record of proposal activity, client signatures, change-order quotes, and
+          completion milestones.
         </CardDescription>
       </CardHeader>
 
@@ -73,13 +79,9 @@ export function ActivityTimeline({ events }: { events: AuditEvent[] }) {
         ) : (
           <ol className="space-y-4">
             {events.map((event) => {
-              const cfg = EVENT_CONFIG[event.event_type];
-              const Icon = cfg.icon;
-              const meta =
-                event.metadata && typeof event.metadata === "object" && !Array.isArray(event.metadata)
-                  ? (event.metadata as Record<string, unknown>)
-                  : null;
-              const coTitle = typeof meta?.title === "string" ? meta.title : null;
+              const visuals = EVENT_VISUALS[event.event_type] ?? EVENT_VISUALS.viewed;
+              const Icon = visuals.icon;
+              const formatted = formatAuditEventForTimeline(event);
 
               return (
                 <li
@@ -89,28 +91,30 @@ export function ActivityTimeline({ events }: { events: AuditEvent[] }) {
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${cfg.badgeClass}`}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${visuals.badgeClass}`}
                       >
                         <Icon className="size-3" />
-                        {cfg.label}
+                        {formatted.label}
                       </span>
-                      {event.actor_name && (
+                      {formatted.actorLabel && (
                         <span className="text-xs font-medium text-zinc-900">
-                          by {event.actor_name}
+                          {formatted.actorLabel}
                         </span>
                       )}
                     </div>
 
-                    {coTitle && (
-                      <p className="text-xs text-zinc-600">Change order: {coTitle}</p>
-                    )}
+                    {formatted.detailLines.map((line) => (
+                      <p key={line} className="text-xs text-zinc-600">
+                        {line}
+                      </p>
+                    ))}
 
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-zinc-400">
-                      <span>Event: {event.id}</span>
-                      {event.document_hash && (
-                        <span>SHA-256: {event.document_hash.slice(0, 16)}…</span>
-                      )}
-                    </div>
+                    {formatted.verificationNote && (
+                      <p className="inline-flex items-center gap-1 text-[11px] text-emerald-700">
+                        <ShieldCheck className="size-3 shrink-0" />
+                        {formatted.verificationNote}
+                      </p>
+                    )}
                   </div>
 
                   <span className="tabular shrink-0 text-xs text-zinc-500">

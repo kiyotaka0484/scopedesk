@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { after, NextResponse, type NextRequest } from "next/server";
 
 import { recordAuditEvent } from "@/lib/audit";
@@ -117,6 +118,10 @@ export async function POST(
       title: inserted.title,
     },
   });
+
+  revalidatePath("/dashboard");
+  revalidatePath(`/dashboard/projects/${project.id}`);
+  revalidatePath(`/p/${parsedSlug.data}`);
 
   after(async () => {
     await notifyAgencyOwner(admin, project.id, {

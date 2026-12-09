@@ -2,9 +2,11 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
+import SettingsLoading from "@/app/dashboard/settings/loading";
+import { ChangePasswordCard } from "@/components/dashboard/change-password-card";
 import { SettingsForm } from "@/components/dashboard/settings-form";
 import { isSupabaseConfigured } from "@/lib/env";
-import { createClient } from "@/lib/supabase/server";
+import { getCurrentProfile, getCurrentUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
   title: "Agency Settings",
@@ -13,18 +15,8 @@ export const metadata: Metadata = {
 async function SettingsContent() {
   if (!isSupabaseConfigured()) redirect("/login");
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
+  const [user, profile] = await Promise.all([getCurrentUser(), getCurrentProfile()]);
   if (!user) redirect("/login");
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("full_name, agency_name, currency, brand_color, plan_tier")
-    .eq("id", user.id)
-    .maybeSingle();
 
   return (
     <div className="space-y-6">
@@ -45,25 +37,15 @@ async function SettingsContent() {
           planTier: profile?.plan_tier ?? "free",
         }}
       />
-    </div>
-  );
-}
 
-function SettingsSkeleton() {
-  return (
-    <div className="space-y-6">
-      <div className="space-y-2">
-        <div className="h-7 w-44 animate-pulse rounded bg-zinc-200/70" />
-        <div className="h-4 w-80 animate-pulse rounded bg-zinc-100" />
-      </div>
-      <div className="h-96 animate-pulse rounded-xl border border-zinc-200 bg-white" />
+      <ChangePasswordCard isDemo={Boolean(profile?.is_demo)} />
     </div>
   );
 }
 
 export default function SettingsPage() {
   return (
-    <Suspense fallback={<SettingsSkeleton />}>
+    <Suspense fallback={<SettingsLoading />}>
       <SettingsContent />
     </Suspense>
   );
