@@ -1,0 +1,63 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { Suspense } from "react";
+
+import { ClientPortal } from "@/components/portal/client-portal";
+import { isSupabaseConfigured } from "@/lib/env";
+import { createClient } from "@/lib/supabase/server";
+import { publicSlugSchema } from "@/lib/validations";
+import type { PublicProject } from "@/types/portal";
+
+export const metadata: Metadata = {
+  title: "Client Proposal & Approval Portal",
+};
+
+async function PortalContent({ params }: { params: Promise<{ slug: string }> }) {
+  if (!isSupabaseConfigured()) notFound();
+
+  const { slug } = await params;
+  const parsed = publicSlugSchema.safeParse(slug);
+  if (!parsed.success) notFound();
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("get_public_project", {
+    p_slug: parsed.data,
+  });
+
+  if (error || !data) notFound();
+
+  return <ClientPortal initialData={data as unknown as PublicProject} />;
+}
+
+function PortalSkeleton() {
+  return (
+    <div className="min-h-screen bg-zinc-50/70">
+      <div className="h-1.5 w-full bg-zinc-200" />
+      <div className="border-b border-zinc-200 bg-white">
+        <div className="mx-auto flex h-14 max-w-4xl items-center justify-between px-4 sm:px-6">
+          <div className="h-4 w-36 animate-pulse rounded bg-zinc-100" />
+          <div className="h-5 w-24 animate-pulse rounded-full bg-zinc-100" />
+        </div>
+      </div>
+      <div className="mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6">
+        <div className="h-44 animate-pulse rounded-xl border border-zinc-200 bg-white" />
+        <div className="grid gap-6 md:grid-cols-2">
+          <div className="h-64 animate-pulse rounded-xl border border-zinc-200 bg-white" />
+          <div className="h-64 animate-pulse rounded-xl border border-zinc-200 bg-white" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function PublicPortalPage({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}) {
+  return (
+    <Suspense fallback={<PortalSkeleton />}>
+      <PortalContent params={params} />
+    </Suspense>
+  );
+}
