@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createServerClient } from "@supabase/ssr";
+import { io } from "next/cache";
 import { cookies } from "next/headers";
 
 import { requireSupabasePublicEnv } from "@/lib/env";
@@ -9,8 +10,13 @@ import type { Database } from "@/types/database";
 /**
  * Supabase client for Server Components, Server Actions and Route Handlers.
  * Acts as the signed-in user, so every query is subject to RLS.
+ *
+ * Calls `await io()` first so Next.js 16 Partial Prefetching runtime prerenders
+ * suspend cleanly before `@supabase/ssr` initializes its auth listener (which
+ * reads `Date.now()` internally).
  */
 export async function createClient() {
+  await io();
   const { url, anonKey } = requireSupabasePublicEnv();
   const cookieStore = await cookies();
 

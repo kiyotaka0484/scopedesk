@@ -1,0 +1,366 @@
+import type { TablesInsert } from "@/types/database";
+
+/**
+ * Pure fixture definitions and normalized row builders for the demo sandbox.
+ *
+ * PostgREST bulk inserts require homogeneous object keys across every row in an
+ * array; omitted keys are filled with NULL instead of SQL column defaults. The
+ * builders below guarantee every row includes every column with explicit values.
+ */
+
+const DAY = 24 * 60 * 60 * 1000;
+
+export type SeedScope = Omit<TablesInsert<"scope_items">, "project_id" | "sort_order">;
+export type SeedMilestone = Omit<TablesInsert<"milestones">, "project_id" | "sort_order">;
+export type SeedChangeOrder = Omit<TablesInsert<"change_orders">, "project_id">;
+
+export type SeedProject = {
+  project: Omit<TablesInsert<"projects">, "user_id" | "public_slug">;
+  scope: SeedScope[];
+  milestones: SeedMilestone[];
+  changeOrders: SeedChangeOrder[];
+};
+
+export function buildDemoProjects(nowMs = Date.now()): SeedProject[] {
+  const isoDaysAgo = (days: number) => new Date(nowMs - days * DAY).toISOString();
+  const dateFromNow = (days: number) => new Date(nowMs + days * DAY).toISOString().slice(0, 10);
+
+  return [
+    {
+      project: {
+        title: "Brand Identity Refresh",
+        client_name: "Northwind Coffee Co.",
+        client_email: "maya.chen@northwind.example",
+        summary:
+          "A complete refresh of Northwind's visual identity ahead of their third café opening — a modern logo suite, a flexible color and type system, and guidelines the in-house team can run with.",
+        status: "approved",
+        total_amount: 12500,
+        currency: "USD",
+        approved_by_name: "Maya Chen",
+        approved_at: isoDaysAgo(9),
+        locked_at: isoDaysAgo(9),
+        created_at: isoDaysAgo(16),
+      },
+      scope: [
+        {
+          type: "deliverable",
+          title: "Brand discovery workshop",
+          description:
+            "Half-day remote workshop with founders to define positioning, audience and personality.",
+          is_completed: true,
+        },
+        {
+          type: "deliverable",
+          title: "Logo suite",
+          description:
+            "Primary logo, secondary lockup and standalone mark in full-color, mono and reversed versions.",
+          is_completed: true,
+        },
+        {
+          type: "deliverable",
+          title: "Color & typography system",
+          description:
+            "Core and accent palette with accessible pairings, plus licensed type hierarchy.",
+          is_completed: false,
+        },
+        {
+          type: "deliverable",
+          title: "Brand guidelines (40 pages)",
+          description:
+            "Usage rules, spacing, do's and don'ts, delivered as PDF and editable Figma file.",
+          is_completed: false,
+        },
+        {
+          type: "deliverable",
+          title: "Social media template kit",
+          description: "12 editable Canva templates for Instagram posts and stories.",
+          is_completed: false,
+        },
+        {
+          type: "out_of_scope",
+          title: "Packaging and label design",
+          description: "Bag, cup and label artwork is quoted separately via change order.",
+          is_completed: false,
+        },
+        {
+          type: "out_of_scope",
+          title: "Website design or development",
+          description: null,
+          is_completed: false,
+        },
+        {
+          type: "out_of_scope",
+          title: "Photography and video production",
+          description: null,
+          is_completed: false,
+        },
+        {
+          type: "out_of_scope",
+          title: "Print production and vendor management",
+          description: null,
+          is_completed: false,
+        },
+      ],
+      milestones: [
+        { title: "Kickoff deposit (40%)", amount: 5000, due_date: dateFromNow(-14), status: "paid" },
+        {
+          title: "Identity system delivery (30%)",
+          amount: 3750,
+          due_date: dateFromNow(6),
+          status: "in_progress",
+        },
+        {
+          title: "Guidelines hand-off (30%)",
+          amount: 3750,
+          due_date: dateFromNow(20),
+          status: "pending",
+        },
+      ],
+      changeOrders: [
+        {
+          title: "Seasonal packaging label set",
+          description:
+            "Design 4 seasonal label variants for retail coffee bags (12oz and 2lb), including print-ready dielines. Not part of the signed identity scope.",
+          added_amount: 1850,
+          added_days: 6,
+          status: "pending",
+          requested_by: "agency",
+          requester_name: null,
+          approved_by_name: null,
+          approved_at: null,
+          created_at: isoDaysAgo(1),
+        },
+      ],
+    },
+    {
+      project: {
+        title: "Marketing Website Redesign",
+        client_name: "Lumen Health Clinic",
+        client_email: "ops@lumenhealth.example",
+        summary:
+          "Redesign and rebuild lumenhealth.com to increase appointment bookings: a faster, accessible site with clearer service pages and a CMS the clinic staff can update without a developer.",
+        status: "sent",
+        total_amount: 18400,
+        currency: "USD",
+        created_at: isoDaysAgo(3),
+      },
+      scope: [
+        {
+          type: "deliverable",
+          title: "UX audit & sitemap",
+          description:
+            "Analytics review, heuristic audit and a proposed information architecture.",
+          is_completed: false,
+        },
+        {
+          type: "deliverable",
+          title: "Wireframes for 8 key templates",
+          description:
+            "Home, service, practitioner, location, booking, blog index, article and contact.",
+          is_completed: false,
+        },
+        {
+          type: "deliverable",
+          title: "High-fidelity UI design",
+          description: "Desktop and mobile designs with a reusable component library in Figma.",
+          is_completed: false,
+        },
+        {
+          type: "deliverable",
+          title: "Next.js build with headless CMS",
+          description: "Responsive, WCAG 2.2 AA build with editable content blocks.",
+          is_completed: false,
+        },
+        {
+          type: "deliverable",
+          title: "On-page SEO & analytics setup",
+          description: "Metadata, schema markup, redirects map and GA4 conversion tracking.",
+          is_completed: false,
+        },
+        {
+          type: "deliverable",
+          title: "30 days of post-launch support",
+          description: "Bug fixes and minor content tweaks for 30 days after go-live.",
+          is_completed: false,
+        },
+        {
+          type: "out_of_scope",
+          title: "Copywriting and content migration beyond 20 pages",
+          description: null,
+          is_completed: false,
+        },
+        {
+          type: "out_of_scope",
+          title: "Patient portal or EHR integration",
+          description: null,
+          is_completed: false,
+        },
+        {
+          type: "out_of_scope",
+          title: "Paid ads management",
+          description: null,
+          is_completed: false,
+        },
+        {
+          type: "out_of_scope",
+          title: "Ongoing maintenance after the 30-day support window",
+          description: null,
+          is_completed: false,
+        },
+      ],
+      milestones: [
+        { title: "Project deposit (30%)", amount: 5520, due_date: dateFromNow(4), status: "pending" },
+        {
+          title: "Design sign-off (40%)",
+          amount: 7360,
+          due_date: dateFromNow(32),
+          status: "pending",
+        },
+        { title: "Launch (30%)", amount: 5520, due_date: dateFromNow(60), status: "pending" },
+      ],
+      changeOrders: [],
+    },
+    {
+      project: {
+        title: "Mobile App MVP Discovery Sprint",
+        client_name: "Fieldcraft Logistics",
+        client_email: "daniel.okafor@fieldcraft.example",
+        summary:
+          "A three-week discovery sprint to validate a driver-facing mobile app: research, a clickable prototype and a costed MVP roadmap ready for investor conversations.",
+        status: "completed",
+        total_amount: 9600,
+        currency: "USD",
+        approved_by_name: "Daniel Okafor",
+        approved_at: isoDaysAgo(48),
+        locked_at: isoDaysAgo(48),
+        created_at: isoDaysAgo(52),
+      },
+      scope: [
+        {
+          type: "deliverable",
+          title: "Stakeholder & driver interviews",
+          description: "8 interviews across operations, dispatch and drivers.",
+          is_completed: true,
+        },
+        {
+          type: "deliverable",
+          title: "User journey maps",
+          description: "Current-state and future-state journeys for drivers and dispatchers.",
+          is_completed: true,
+        },
+        {
+          type: "deliverable",
+          title: "Clickable Figma prototype",
+          description: "Core flows: shift start, route view, proof of delivery and issues.",
+          is_completed: true,
+        },
+        {
+          type: "deliverable",
+          title: "Technical architecture recommendation",
+          description: "Stack options, offline strategy and integration notes.",
+          is_completed: true,
+        },
+        {
+          type: "deliverable",
+          title: "MVP roadmap & estimate",
+          description: "Prioritised backlog with phased budget and timeline.",
+          is_completed: true,
+        },
+        {
+          type: "out_of_scope",
+          title: "Production app development",
+          description: null,
+          is_completed: false,
+        },
+        {
+          type: "out_of_scope",
+          title: "App Store / Google Play submission",
+          description: null,
+          is_completed: false,
+        },
+        {
+          type: "out_of_scope",
+          title: "Backend infrastructure and DevOps",
+          description: null,
+          is_completed: false,
+        },
+      ],
+      milestones: [
+        { title: "Sprint deposit (50%)", amount: 4800, due_date: dateFromNow(-47), status: "paid" },
+        { title: "Final readout (50%)", amount: 4800, due_date: dateFromNow(-26), status: "paid" },
+      ],
+      changeOrders: [
+        {
+          title: "Additional usability testing round",
+          description:
+            "A second round of moderated testing with 5 drivers on the revised prototype.",
+          added_amount: 1200,
+          added_days: 4,
+          status: "approved",
+          requested_by: "agency",
+          requester_name: null,
+          approved_by_name: "Daniel Okafor",
+          approved_at: isoDaysAgo(35),
+          created_at: isoDaysAgo(37),
+        },
+        {
+          title: "Competitor teardown report",
+          description: "Feature-by-feature teardown of three competing driver apps.",
+          added_amount: 900,
+          added_days: 3,
+          status: "rejected",
+          requested_by: "agency",
+          requester_name: null,
+          approved_by_name: "Daniel Okafor",
+          approved_at: isoDaysAgo(33),
+          created_at: isoDaysAgo(34),
+        },
+      ],
+    },
+  ];
+}
+
+export function buildScopeInsertRows(projectId: string, items: SeedScope[]) {
+  return items.map((item, index) => {
+    const type = item.type ?? "deliverable";
+    return {
+      project_id: projectId,
+      title: item.title,
+      description: item.description ?? null,
+      type,
+      is_completed: type === "out_of_scope" ? false : Boolean(item.is_completed),
+      sort_order: index,
+    };
+  });
+}
+
+export function buildMilestoneInsertRows(projectId: string, milestones: SeedMilestone[]) {
+  return milestones.map((m, index) => ({
+    project_id: projectId,
+    title: m.title,
+    amount: m.amount ?? 0,
+    due_date: m.due_date ?? null,
+    status: m.status ?? "pending",
+    sort_order: index,
+  }));
+}
+
+export function buildChangeOrderInsertRows(
+  projectId: string,
+  changeOrders: SeedChangeOrder[],
+  fallbackCreatedAt = new Date().toISOString(),
+) {
+  return changeOrders.map((co) => ({
+    project_id: projectId,
+    title: co.title,
+    description: co.description ?? null,
+    added_amount: co.added_amount ?? 0,
+    added_days: co.added_days ?? 0,
+    status: co.status ?? "pending",
+    requested_by: co.requested_by ?? "agency",
+    requester_name: co.requester_name ?? null,
+    approved_by_name: co.approved_by_name ?? null,
+    approved_at: co.approved_at ?? null,
+    created_at: co.created_at ?? fallbackCreatedAt,
+  }));
+}
