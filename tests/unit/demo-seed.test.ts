@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
 
 import { buildCanonicalScopeSnapshot, computeSha256Hex } from "@/lib/audit-helpers";
 import {
+  assertValidSeedWorkspace,
   buildChangeOrderInsertRows,
   buildDemoProjects,
   buildMilestoneInsertRows,
@@ -167,5 +170,76 @@ describe("demo seed row builders", () => {
         "completed",
       ]),
     );
+
+    expect(() => assertValidSeedWorkspace(batched)).not.toThrow();
+  });
+
+  it("fails assertValidSeedWorkspace if any seeded approved/completed project has null hash, null approved_by_name, or zero audit events", () => {
+    const specs = buildDemoProjects(Date.UTC(2026, 11, 9, 12, 0, 0));
+    const buildFresh = () => {
+      let counter = 0;
+      return buildProjectInsertRows(
+        "00000000-0000-0000-0000-000000000099",
+        specs,
+        (title) => `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 20)}-12345678`,
+        () => `00000000-0000-4000-8000-${String(++counter).padStart(12, "0")}`,
+        "2026-12-09T12:00:00.000Z",
+      );
+    };
+
+    const missingHash = buildFresh();
+    missingHash.projectRows.find((p) => p.status === "approved")!.signed_document_hash = null;
+    expect(() => assertValidSeedWorkspace(missingHash)).toThrow(/signed_document_hash/i);
+
+    const missingSigner = buildFresh();
+    missingSigner.projectRows.find((p) => p.status === "approved")!.approved_by_name = null;
+    expect(() => assertValidSeedWorkspace(missingSigner)).toThrow(/approval metadata/i);
+
+    const noAuditEvents = buildFresh();
+    const approvedId = noAuditEvents.projectRows.find((p) => p.status === "approved")!.id;
+    noAuditEvents.auditEventRows = noAuditEvents.auditEventRows.filter(
+      (e) => e.project_id !== approvedId,
+    );
+    expect(() => assertValidSeedWorkspace(noAuditEvents)).toThrow(/zero audit_events/i);
+  });
+
+  it("seeds demo sandboxes on the Free tier with valid signed hashes and audit_events via seedDemoWorkspace", async () => {
+    const { seedDemoWorkspace } = await import("@/lib/demo/seed");
+    const writes: Record<string, unknown> = {};
+
+    const fakeAdmin = {
+      from: (table: string) => ({
+        insert: async (rows: unknown) => {
+          writes[table] = rows;
+          return { error: null };
+        },
+        upsert: async (row: unknown) => {
+          writes[table] = row;
+          return { error: null };
+        },
+      }),
+    };
+
+    await seedDemoWorkspace(
+      fakeAdmin as unknown as Parameters<typeof seedDemoWorkspace>[0],
+      "00000000-0000-4000-8000-000000000099",
+    );
+
+    expect(writes.profiles).toMatchObject({
+      plan_tier: "free",
+      is_demo: true,
+    });
+
+    const projects = writes.projects as Array<Record<string, unknown>>;
+    const auditEvents = writes.audit_events as Array<Record<string, unknown>>;
+    expect(projects).toHaveLength(3);
+    for (const p of projects) {
+      if (p.status === "approved" || p.status === "completed") {
+        expect(p.signed_document_hash).toMatch(/^[a-f0-9]{64}$/);
+        expect(typeof p.approved_by_name).toBe("string");
+        const events = auditEvents.filter((e) => e.project_id === p.id);
+        expect(events.length).toBeGreaterThanOrEqual(3);
+      }
+    }
   });
 });

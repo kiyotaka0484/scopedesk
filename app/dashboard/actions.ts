@@ -10,8 +10,8 @@ import { resetDemoWorkspace } from "@/lib/demo/seed";
 import { sendProposalToClientEmail } from "@/lib/email/notifications";
 import { isStripeConfigured } from "@/lib/env";
 import {
+  canAddOrQuoteChangeOrder,
   canCreateActiveProject,
-  canCreateChangeOrder,
   DEFAULT_BRAND_COLOR,
   FREE_MAX_ACTIVE_PROJECTS,
   FREE_MAX_CHANGE_ORDERS_PER_PROJECT,
@@ -43,6 +43,7 @@ import {
   profileSettingsSchema,
   proposalInputSchema,
   quoteChangeOrderSchema,
+  reviseChangeOrderSchema,
   toggleDemoPlanSchema,
   toggleScopeItemSchema,
   updateMilestoneStatusSchema,
@@ -54,6 +55,7 @@ import {
   type ProfileSettingsInput,
   type ProposalInput,
   type QuoteChangeOrderInput,
+  type ReviseChangeOrderInput,
 } from "@/lib/validations";
 import type { MilestoneStatus, PlanTier, ProjectStatus } from "@/types/database";
 
@@ -719,6 +721,26 @@ export async function updateProjectStatusAction(input: {
     } catch (err) {
       console.error("[update-project-status:audit-completed]", err);
     }
+  } else if (currentProject.status === "completed" && parsed.data.status === "approved") {
+    try {
+      const reqHeaders = await headers();
+      const admin = createAdminClient();
+      if (admin) {
+        await recordAuditEvent(admin, {
+          projectId: project.id,
+          eventType: "project_reopened",
+          actorName: agencyName,
+          ip: clientIp(reqHeaders),
+          userAgent: reqHeaders.get("user-agent"),
+          metadata: {
+            previous_status: currentProject.status,
+            status: parsed.data.status,
+          },
+        });
+      }
+    } catch (err) {
+      console.error("[update-project-status:audit-reopened]", err);
+    }
   }
 
   invalidateWorkspace(user.id, { projectId: project.id, publicSlug: project.public_slug });
@@ -836,7 +858,7 @@ export async function updateMilestoneStatusAction(input: {
 
   const { data: project, error: projectLookupError } = await supabase
     .from("projects")
-    .select("id, status, public_slug")
+    .select("id, status, currency, public_slug, milestones(id, title, amount, status)")
     .eq("id", projectId)
     .eq("user_id", user.id)
     .maybeSingle();
@@ -850,12 +872,15 @@ export async function updateMilestoneStatusAction(input: {
     return { ok: false, error: gate.error };
   }
 
+  const projectMilestones = Array.isArray(project.milestones) ? project.milestones : [];
+  const previousMilestone = projectMilestones.find((m) => m.id === milestoneId) ?? null;
+
   const { data: updated, error } = await supabase
     .from("milestones")
     .update({ status })
     .eq("id", milestoneId)
     .eq("project_id", projectId)
-    .select("id")
+    .select("id, title, amount, status")
     .maybeSingle();
 
   if (error) {
@@ -895,6 +920,42 @@ export async function updateMilestoneStatusAction(input: {
     return { ok: false, error: "Milestone not found on this project." };
   }
 
+  if (!previousMilestone || previousMilestone.status !== status) {
+    try {
+      const admin = createAdminClient();
+      if (admin) {
+        const [reqHeaders, profileRes] = await Promise.all([
+          headers(),
+          admin
+            .from("profiles")
+            .select("agency_name, full_name")
+            .eq("id", user.id)
+            .maybeSingle(),
+        ]);
+        const actorName =
+          profileRes.data?.agency_name || profileRes.data?.full_name || "ScopeDesk Workspace";
+
+        await recordAuditEvent(admin, {
+          projectId,
+          eventType: status === "paid" ? "milestone_paid" : "milestone_status_changed",
+          actorName,
+          ip: clientIp(reqHeaders),
+          userAgent: reqHeaders.get("user-agent"),
+          metadata: {
+            milestone_id: milestoneId,
+            milestone_title: updated.title ?? previousMilestone?.title ?? "Milestone",
+            amount: Number(updated.amount ?? previousMilestone?.amount ?? 0),
+            currency: project.currency ?? "USD",
+            previous_status: previousMilestone?.status ?? null,
+            status,
+          },
+        });
+      }
+    } catch (err) {
+      console.error("[update-milestone-status:audit]", err);
+    }
+  }
+
   invalidateWorkspace(user.id, { projectId, publicSlug: project.public_slug });
   return { ok: true };
 }
@@ -916,7 +977,7 @@ export async function createChangeOrderAction(
 
   const { projectId, title, description, addedAmount, addedDays } = parsed.data;
 
-  const [{ data: project }, { data: profile }, { count: existingCoCount }] = await Promise.all([
+  const [{ data: project }, { data: profile }, { data: existingOrders }] = await Promise.all([
     supabase
       .from("projects")
       .select("id, status, currency, public_slug")
@@ -928,10 +989,7 @@ export async function createChangeOrderAction(
       .select("plan_tier, agency_name, full_name")
       .eq("id", user.id)
       .maybeSingle(),
-    supabase
-      .from("change_orders")
-      .select("id", { count: "exact", head: true })
-      .eq("project_id", projectId),
+    supabase.from("change_orders").select("id, status").eq("project_id", projectId),
   ]);
 
   if (!project) return { ok: false, error: "Project not found." };
@@ -943,11 +1001,11 @@ export async function createChangeOrderAction(
     };
   }
 
-  if (!canCreateChangeOrder(profile?.plan_tier, existingCoCount ?? 0)) {
+  if (!canAddOrQuoteChangeOrder(profile?.plan_tier, existingOrders ?? [])) {
     return {
       ok: false,
       code: "PLAN_LIMIT_CHANGE_ORDERS",
-      error: `Free plan includes ${FREE_MAX_CHANGE_ORDERS_PER_PROJECT} change order per project. Upgrade to Pro for unlimited change orders.`,
+      error: `Free plan allows ${FREE_MAX_CHANGE_ORDERS_PER_PROJECT} non-declined change order per project. Upgrade to Pro for unlimited change orders.`,
     };
   }
 
@@ -1015,7 +1073,7 @@ export async function quoteChangeOrderAction(
   if (!user) return { ok: false, error: "You must be signed in." };
 
   const { changeOrderId, projectId, addedAmount, addedDays } = parsed.data;
-  const [{ data: project }, { data: profile }] = await Promise.all([
+  const [{ data: project }, { data: profile }, { data: existingOrders }] = await Promise.all([
     supabase
       .from("projects")
       .select("id, status, currency, public_slug")
@@ -1024,16 +1082,30 @@ export async function quoteChangeOrderAction(
       .maybeSingle(),
     supabase
       .from("profiles")
-      .select("agency_name, full_name")
+      .select("plan_tier, agency_name, full_name")
       .eq("id", user.id)
       .maybeSingle(),
+    supabase.from("change_orders").select("id, status").eq("project_id", projectId),
   ]);
 
   if (!project) return { ok: false, error: "Project not found." };
-  if (project.status !== "approved") {
+  const coGate = canCreateProjectChangeOrder(project.status);
+  if (!coGate.ok) {
     return {
       ok: false,
-      error: "Change orders can only be quoted on active, signed projects.",
+      error: coGate.error,
+    };
+  }
+
+  if (
+    !canAddOrQuoteChangeOrder(profile?.plan_tier, existingOrders ?? [], {
+      excludeId: changeOrderId,
+    })
+  ) {
+    return {
+      ok: false,
+      code: "PLAN_LIMIT_CHANGE_ORDERS",
+      error: `Free plan allows ${FREE_MAX_CHANGE_ORDERS_PER_PROJECT} non-declined change order per project. Upgrade to Pro to quote additional client requests.`,
     };
   }
 
@@ -1082,6 +1154,126 @@ export async function quoteChangeOrderAction(
 
   invalidateWorkspace(user.id, { projectId, publicSlug: project.public_slug });
   return { ok: true };
+}
+
+export async function reviseChangeOrderAction(
+  input: ReviseChangeOrderInput,
+): Promise<ActionResult> {
+  const parsed = reviseChangeOrderSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: "Please check the revised change order fields.",
+      fieldErrors: fieldErrorsFrom(parsed.error),
+    };
+  }
+
+  const { supabase, user } = await requireAuthUser();
+  if (!user) return { ok: false, error: "You must be signed in." };
+
+  const { projectId, supersedesId, title, description, addedAmount, addedDays } = parsed.data;
+
+  const [{ data: project }, { data: profile }, { data: existingOrders }] = await Promise.all([
+    supabase
+      .from("projects")
+      .select("id, status, currency, public_slug")
+      .eq("id", projectId)
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("profiles")
+      .select("plan_tier, agency_name, full_name")
+      .eq("id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("change_orders")
+      .select("id, status, supersedes_id")
+      .eq("project_id", projectId),
+  ]);
+
+  if (!project) return { ok: false, error: "Project not found." };
+  const coGate = canCreateProjectChangeOrder(project.status);
+  if (!coGate.ok) {
+    return { ok: false, error: coGate.error };
+  }
+
+  const orders = existingOrders ?? [];
+  const declined = orders.find((o) => o.id === supersedesId);
+  if (!declined || declined.status !== "rejected") {
+    return {
+      ok: false,
+      error: "Only declined change orders can be revised and re-sent.",
+    };
+  }
+
+  const alreadySuperseded = orders.some(
+    (o) => o.supersedes_id === supersedesId && o.status !== "rejected",
+  );
+  if (alreadySuperseded) {
+    return {
+      ok: false,
+      error: "This declined change order already has an active revised quote.",
+    };
+  }
+
+  // Declined orders do not count toward the Free limit, so revising a declined
+  // order counts only once (the new pending revision).
+  if (!canAddOrQuoteChangeOrder(profile?.plan_tier, orders)) {
+    return {
+      ok: false,
+      code: "PLAN_LIMIT_CHANGE_ORDERS",
+      error: `Free plan allows ${FREE_MAX_CHANGE_ORDERS_PER_PROJECT} non-declined change order per project. Upgrade to Pro for unlimited change orders.`,
+    };
+  }
+
+  const roundedAmount = roundCurrency(addedAmount);
+  const { data: createdOrder, error } = await supabase
+    .from("change_orders")
+    .insert({
+      project_id: project.id,
+      supersedes_id: supersedesId,
+      title,
+      description,
+      added_amount: roundedAmount,
+      added_days: addedDays,
+      status: "pending",
+      requested_by: "agency",
+    })
+    .select("id")
+    .single();
+
+  if (error || !createdOrder) {
+    console.error("[revise-change-order]", error);
+    return { ok: false, error: error?.message || "Could not create revised change order." };
+  }
+
+  try {
+    const reqHeaders = await headers();
+    const admin = createAdminClient();
+    if (admin) {
+      await recordAuditEvent(admin, {
+        projectId: project.id,
+        eventType: "change_quoted",
+        actorName: profile?.agency_name || profile?.full_name || "ScopeDesk Workspace",
+        ip: clientIp(reqHeaders),
+        userAgent: reqHeaders.get("user-agent"),
+        metadata: {
+          change_order_id: createdOrder.id,
+          supersedes_id: supersedesId,
+          title,
+          added_amount: roundedAmount,
+          added_days: addedDays,
+          currency: project.currency,
+          source: "revision_resend",
+        },
+      });
+    }
+  } catch (err) {
+    console.error("[revise-change-order:audit]", err);
+  }
+
+  invalidateWorkspace(user.id, { projectId: project.id, publicSlug: project.public_slug });
+  return { ok: true, id: createdOrder.id };
 }
 
 export async function deleteChangeOrderAction(

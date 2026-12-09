@@ -34,8 +34,14 @@ export async function countLiveDemoUsers(admin: AdminClient): Promise<number> {
  * returns a single-use, server-side OTP token hash. No password is stored
  * anywhere; the token is minted via admin.generateLink and immediately
  * exchanged for a session cookie via verifyOtp.
+ *
+ * When `onTokenReady` is supplied, the OTP exchange runs in parallel with the
+ * workspace seed's bulk inserts so Auth and Postgres round-trips overlap.
  */
-export async function provisionDemoLogin(admin: AdminClient) {
+export async function provisionDemoLogin(
+  admin: AdminClient,
+  options?: { onTokenReady?: (tokenHash: string) => Promise<void> },
+) {
   const email = generateDemoEmail();
 
   const { data: created, error: createError } = await admin.auth.admin.createUser({
@@ -55,21 +61,26 @@ export async function provisionDemoLogin(admin: AdminClient) {
   const userId = created.user.id;
 
   try {
-    // Seed the workspace and mint the one-time login link in parallel.
-    const [, linkRes] = await Promise.all([
-      seedDemoWorkspace(admin, userId),
-      admin.auth.admin.generateLink({
+    // Seed the workspace and mint+verify the one-time login token in parallel.
+    const seedPromise = seedDemoWorkspace(admin, userId);
+    const linkAndVerifyPromise = admin.auth.admin
+      .generateLink({
         type: "magiclink",
         email,
-      }),
-    ]);
+      })
+      .then(async ({ data, error }) => {
+        if (error || !data.properties?.hashed_token) {
+          throw new Error(`Could not start a demo session: ${error?.message ?? "missing token"}`);
+        }
+        const tokenHash = data.properties.hashed_token;
+        if (options?.onTokenReady) {
+          await options.onTokenReady(tokenHash);
+        }
+        return tokenHash;
+      });
 
-    const { data, error } = linkRes;
-    if (error || !data.properties?.hashed_token) {
-      throw new Error(`Could not start a demo session: ${error?.message ?? "missing token"}`);
-    }
-
-    return { userId, email, tokenHash: data.properties.hashed_token };
+    const [, tokenHash] = await Promise.all([seedPromise, linkAndVerifyPromise]);
+    return { userId, email, tokenHash };
   } catch (err) {
     await admin.auth.admin.deleteUser(userId).catch(() => {});
     throw err;

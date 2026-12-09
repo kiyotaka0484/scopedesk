@@ -2,7 +2,11 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
-import { buildDemoProjects, buildProjectInsertRows } from "@/lib/demo/seed-data";
+import {
+  assertValidSeedWorkspace,
+  buildDemoProjects,
+  buildProjectInsertRows,
+} from "@/lib/demo/seed-data";
 import { generatePublicSlug } from "@/lib/projects";
 import type { AdminClient } from "@/lib/supabase/admin";
 
@@ -26,8 +30,9 @@ const DEMO_PROFILE_DEFAULTS = {
  */
 export async function seedDemoWorkspace(admin: AdminClient, userId: string) {
   const specs = buildDemoProjects();
-  const { projectRows, scopeRows, milestoneRows, changeOrderRows, auditEventRows } =
-    buildProjectInsertRows(userId, specs, generatePublicSlug, randomUUID);
+  const batched = buildProjectInsertRows(userId, specs, generatePublicSlug, randomUUID);
+  assertValidSeedWorkspace(batched);
+  const { projectRows, scopeRows, milestoneRows, changeOrderRows, auditEventRows } = batched;
 
   let profileUpserted = false;
 

@@ -22,6 +22,8 @@ export function MilestoneStatusControl({
   canMarkPaid = true,
   markPaidDisabledReason = UNSIGNED_MILESTONE_PAID_REASON,
   readOnlyReason = COMPLETED_PROJECT_READONLY_REASON,
+  pending: externalPending,
+  onStatusChange,
 }: {
   milestoneId: string;
   projectId: string;
@@ -30,21 +32,33 @@ export function MilestoneStatusControl({
   canMarkPaid?: boolean;
   markPaidDisabledReason?: string;
   readOnlyReason?: string;
+  pending?: boolean;
+  onStatusChange?: (nextStatus: MilestoneStatus) => void;
 }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
-  const [optimisticStatus, setOptimisticStatus] = useOptimistic<MilestoneStatus, MilestoneStatus>(
-    status,
-    (_current, next) => next,
-  );
+  const [internalPending, startTransition] = useTransition();
+  const [internalOptimisticStatus, setInternalOptimisticStatus] = useOptimistic<
+    MilestoneStatus,
+    MilestoneStatus
+  >(status, (_current, next) => next);
+
+  const isControlled = typeof onStatusChange === "function";
+  const isPending = isControlled ? Boolean(externalPending) : internalPending;
+  const displayStatus = isControlled ? status : internalOptimisticStatus;
 
   function setStatus(nextStatus: MilestoneStatus) {
     if ((nextStatus === "paid" || nextStatus === "in_progress") && !canMarkPaid) {
       toast.error(markPaidDisabledReason);
       return;
     }
+
+    if (isControlled) {
+      onStatusChange(nextStatus);
+      return;
+    }
+
     startTransition(async () => {
-      setOptimisticStatus(nextStatus);
+      setInternalOptimisticStatus(nextStatus);
       const res = await updateMilestoneStatusAction({
         milestoneId,
         projectId,
@@ -64,7 +78,7 @@ export function MilestoneStatusControl({
   if (!canEdit) {
     return (
       <span title={readOnlyReason} className="inline-flex">
-        <MilestoneStatusBadge status={optimisticStatus} />
+        <MilestoneStatusBadge status={displayStatus} />
       </span>
     );
   }
@@ -73,7 +87,7 @@ export function MilestoneStatusControl({
     <div className="flex items-center gap-2">
       <select
         aria-label="Milestone status"
-        value={optimisticStatus}
+        value={displayStatus}
         disabled={isPending}
         title={!canMarkPaid ? markPaidDisabledReason : undefined}
         onChange={(e) => setStatus(e.target.value as MilestoneStatus)}
@@ -88,11 +102,11 @@ export function MilestoneStatusControl({
         </option>
       </select>
 
-      {isPending && optimisticStatus === "paid" && (
+      {isPending && displayStatus === "paid" && (
         <Loader2 className="size-3.5 animate-spin text-emerald-600" aria-label="Updating milestone" />
       )}
 
-      {optimisticStatus !== "paid" && (
+      {displayStatus !== "paid" && (
         <span
           title={!canMarkPaid ? markPaidDisabledReason : "Mark milestone as paid"}
           className={!canMarkPaid ? "inline-flex cursor-not-allowed" : "inline-flex"}

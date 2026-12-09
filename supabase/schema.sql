@@ -429,6 +429,7 @@ create trigger milestones_guard_locked
 create table if not exists public.change_orders (
   id                uuid primary key default gen_random_uuid(),
   project_id        uuid not null references public.projects (id) on delete cascade,
+  supersedes_id     uuid references public.change_orders (id) on delete set null,
   title             text not null check (char_length(title) between 1 and 200),
   description       text check (char_length(description) <= 4000),
   added_amount      numeric(12, 2) not null default 0 check (added_amount >= 0),
@@ -444,11 +445,27 @@ create table if not exists public.change_orders (
     (status = 'pending' and approved_at is null and approved_by_name is null)
     or
     (status in ('approved', 'rejected') and approved_at is not null and approved_by_name is not null)
+  ),
+  constraint change_orders_no_self_supersede check (
+    supersedes_id is null or supersedes_id <> id
   )
 );
 
+alter table public.change_orders
+  add column if not exists supersedes_id uuid references public.change_orders (id) on delete set null;
+
+alter table public.change_orders
+  drop constraint if exists change_orders_no_self_supersede;
+alter table public.change_orders
+  add constraint change_orders_no_self_supersede
+    check (supersedes_id is null or supersedes_id <> id);
+
 create index if not exists change_orders_project_created_idx
   on public.change_orders (project_id, created_at desc);
+
+create index if not exists change_orders_supersedes_idx
+  on public.change_orders (supersedes_id)
+  where supersedes_id is not null;
 
 drop trigger if exists change_orders_set_updated_at on public.change_orders;
 create trigger change_orders_set_updated_at
@@ -471,6 +488,18 @@ begin
       raise exception 'Change orders must be created as pending agency proposals'
         using errcode = 'check_violation';
     end if;
+    if new.supersedes_id is not null then
+      if not exists (
+        select 1
+        from public.change_orders prev
+        where prev.id = new.supersedes_id
+          and prev.project_id = new.project_id
+          and prev.status = 'rejected'
+      ) then
+        raise exception 'A revised change order must supersede a declined change order on the same project'
+          using errcode = 'check_violation';
+      end if;
+    end if;
     return new;
   end if;
 
@@ -486,7 +515,8 @@ begin
          -- an agency may convert a client request into a priced proposal
          and not (old.requested_by = 'client' and new.requested_by = 'agency'))
      or new.requester_name is distinct from old.requester_name
-     or new.project_id is distinct from old.project_id then
+     or new.project_id is distinct from old.project_id
+     or new.supersedes_id is distinct from old.supersedes_id then
     raise exception 'Only the client can decide on a change order'
       using errcode = 'insufficient_privilege';
   end if;
@@ -512,6 +542,9 @@ create table if not exists public.audit_events (
                     'viewed',
                     'approved',
                     'completed',
+                    'project_reopened',
+                    'milestone_paid',
+                    'milestone_status_changed',
                     'change_requested',
                     'change_quoted',
                     'change_approved',
@@ -536,6 +569,9 @@ alter table public.audit_events
         'viewed',
         'approved',
         'completed',
+        'project_reopened',
+        'milestone_paid',
+        'milestone_status_changed',
         'change_requested',
         'change_quoted',
         'change_approved',
@@ -730,7 +766,7 @@ as $$
     ), '[]'::jsonb),
     'change_orders', coalesce((
       select jsonb_agg(jsonb_build_object(
-        'id', c.id, 'title', c.title, 'description', c.description,
+        'id', c.id, 'supersedes_id', c.supersedes_id, 'title', c.title, 'description', c.description,
         'added_amount', c.added_amount, 'added_days', c.added_days,
         'status', c.status, 'requested_by', c.requested_by,
         'requester_name', c.requester_name,
@@ -869,6 +905,7 @@ begin
     'ok', true,
     'change_order', jsonb_build_object(
       'id', v_updated_order.id,
+      'supersedes_id', v_updated_order.supersedes_id,
       'title', v_updated_order.title,
       'description', v_updated_order.description,
       'added_amount', v_updated_order.added_amount,

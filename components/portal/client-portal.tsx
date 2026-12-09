@@ -122,9 +122,9 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
   }
 
   async function handleChangeOrderDecision(orderId: string, decision: "approved" | "rejected") {
-    const name = (coSignerNames[orderId] ?? project.approved_by_name ?? "").trim();
+    const name = (coSignerNames[orderId] ?? "").trim();
     if (name.length < 2) {
-      toast.error("Enter your full name before approving or declining a change order.");
+      toast.error("Type your full name before approving or declining this change order.");
       return;
     }
 
@@ -634,6 +634,11 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
                               status={co.status}
                               awaitingQuote={awaitingAgencyQuote}
                             />
+                            {co.supersedes_id && (
+                              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700">
+                                Revised quote
+                              </span>
+                            )}
                           </div>
                           {co.description && (
                             <p className="text-xs leading-relaxed text-zinc-600">
@@ -665,38 +670,61 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
                       </div>
 
                       {awaitingClientDecision && (
-                        <div className="no-print mt-4 flex flex-wrap items-center gap-2 border-t border-zinc-100 pt-3">
-                          <Input
-                            value={coSignerNames[co.id] ?? project.approved_by_name ?? ""}
-                            onChange={(e) =>
-                              setCoSignerNames((prev) => ({ ...prev, [co.id]: e.target.value }))
-                            }
-                            placeholder="Your full name to confirm"
-                            aria-label="Full name to approve or decline change order"
-                            className="h-8 max-w-56 text-xs"
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={decidingId === co.id}
-                            onClick={() => handleChangeOrderDecision(co.id, "approved")}
-                          >
-                            {decidingId === co.id ? (
-                              <Loader2 className="size-3.5 animate-spin" />
-                            ) : (
-                              <Sparkles className="size-3.5" />
-                            )}
-                            Approve (+{formatCurrency(co.added_amount, project.currency)})
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={decidingId === co.id}
-                            onClick={() => handleChangeOrderDecision(co.id, "rejected")}
-                          >
-                            Decline
-                          </Button>
+                        <div className="no-print mt-4 space-y-2 border-t border-zinc-100 pt-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Input
+                              value={coSignerNames[co.id] ?? ""}
+                              onChange={(e) =>
+                                setCoSignerNames((prev) => ({ ...prev, [co.id]: e.target.value }))
+                              }
+                              placeholder="Type your full name to confirm"
+                              aria-label="Full name to approve or decline change order"
+                              required
+                              minLength={2}
+                              className="h-8 max-w-60 text-xs"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={
+                                decidingId === co.id ||
+                                (coSignerNames[co.id] ?? "").trim().length < 2
+                              }
+                              title={
+                                (coSignerNames[co.id] ?? "").trim().length < 2
+                                  ? "Type your full name first to approve"
+                                  : undefined
+                              }
+                              onClick={() => handleChangeOrderDecision(co.id, "approved")}
+                            >
+                              {decidingId === co.id ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                <Sparkles className="size-3.5" />
+                              )}
+                              Approve (+{formatCurrency(co.added_amount, project.currency)})
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={
+                                decidingId === co.id ||
+                                (coSignerNames[co.id] ?? "").trim().length < 2
+                              }
+                              title={
+                                (coSignerNames[co.id] ?? "").trim().length < 2
+                                  ? "Type your full name first to decline"
+                                  : undefined
+                              }
+                              onClick={() => handleChangeOrderDecision(co.id, "rejected")}
+                            >
+                              Decline
+                            </Button>
+                          </div>
+                          <p className="text-[11px] text-zinc-500">
+                            Type your full name above to record your approval or decline decision.
+                          </p>
                         </div>
                       )}
                     </div>
@@ -722,9 +750,15 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
                     decisions.
                   </CardDescription>
                 </div>
-                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
-                  SHA-256 Verified
-                </span>
+                {project.signed_document_hash ? (
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                    SHA-256 Verified
+                  </span>
+                ) : (
+                  <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600">
+                    Signature Recorded
+                  </span>
+                )}
               </div>
             </CardHeader>
 

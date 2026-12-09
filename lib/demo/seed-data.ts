@@ -637,6 +637,7 @@ export function buildChangeOrderInsertRows(
   return changeOrders.map((co, idx) => ({
     id: co.id ?? (generateId ? generateId() : `00000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}`),
     project_id: projectId,
+    supersedes_id: co.supersedes_id ?? null,
     title: co.title,
     description: co.description ?? null,
     added_amount: co.added_amount ?? 0,
@@ -648,4 +649,75 @@ export function buildChangeOrderInsertRows(
     approved_at: co.approved_at ?? null,
     created_at: co.created_at ?? fallbackCreatedAt,
   }));
+}
+
+/**
+ * Runtime & test invariant guaranteeing no seeded approved/completed project
+ * can ever be inserted with missing signature metadata, a mismatched/null
+ * SHA-256 document hash, or missing sent/viewed/approved audit events.
+ */
+export function assertValidSeedWorkspace(
+  batched: ReturnType<typeof buildProjectInsertRows>,
+): void {
+  const sha256Pattern = /^[a-f0-9]{64}$/;
+
+  for (const proj of batched.projectRows) {
+    if (proj.status !== "approved" && proj.status !== "completed") continue;
+
+    if (!proj.approved_by_name || !proj.approved_at || !proj.locked_at) {
+      throw new Error(
+        `Seed invariant violated: signed project "${proj.title}" is missing approval metadata.`,
+      );
+    }
+
+    if (!proj.signed_document_hash || !sha256Pattern.test(proj.signed_document_hash)) {
+      throw new Error(
+        `Seed invariant violated: signed project "${proj.title}" has missing or invalid signed_document_hash.`,
+      );
+    }
+
+    const projScope = batched.scopeRows.filter((s) => s.project_id === proj.id);
+    const projBaseMilestones = batched.milestoneRows.filter(
+      (m) => m.project_id === proj.id && !m.title.startsWith("Change order:"),
+    );
+    const expectedHash = computeSha256Hex(
+      buildCanonicalScopeSnapshot({
+        title: proj.title,
+        summary: proj.summary,
+        totalAmount: proj.total_amount,
+        currency: proj.currency,
+        scopeItems: projScope,
+        milestones: projBaseMilestones,
+      }),
+    );
+
+    if (proj.signed_document_hash !== expectedHash) {
+      throw new Error(
+        `Seed invariant violated: signed_document_hash mismatch for "${proj.title}".`,
+      );
+    }
+
+    const events = batched.auditEventRows.filter((e) => e.project_id === proj.id);
+    if (events.length === 0) {
+      throw new Error(
+        `Seed invariant violated: signed project "${proj.title}" has zero audit_events.`,
+      );
+    }
+
+    const types = new Set(events.map((e) => e.event_type));
+    for (const requiredType of ["sent", "viewed", "approved"] as const) {
+      if (!types.has(requiredType)) {
+        throw new Error(
+          `Seed invariant violated: signed project "${proj.title}" is missing "${requiredType}" audit event.`,
+        );
+      }
+    }
+
+    const approvedEvent = events.find((e) => e.event_type === "approved");
+    if (!approvedEvent || approvedEvent.document_hash !== proj.signed_document_hash) {
+      throw new Error(
+        `Seed invariant violated: approved audit event hash does not match project hash for "${proj.title}".`,
+      );
+    }
+  }
 }

@@ -251,6 +251,10 @@ export const quoteChangeOrderSchema = z.object({
   ),
 });
 
+export const reviseChangeOrderSchema = createChangeOrderSchema.extend({
+  supersedesId: uuidSchema,
+});
+
 // ---------------------------------------------------------------------------
 // AI Scope Drafter
 // ---------------------------------------------------------------------------
@@ -316,6 +320,7 @@ export type ProposalInput = z.input<typeof proposalInputSchema>;
 export type ProfileSettingsInput = z.input<typeof profileSettingsSchema>;
 export type CreateChangeOrderInput = z.input<typeof createChangeOrderSchema>;
 export type QuoteChangeOrderInput = z.input<typeof quoteChangeOrderSchema>;
+export type ReviseChangeOrderInput = z.input<typeof reviseChangeOrderSchema>;
 export type ChangePasswordInput = z.input<typeof changePasswordSchema>;
 export type ContactMessageInput = z.input<typeof contactMessageSchema>;
 export type DraftedScope = z.output<typeof aiDraftOutputSchema>;

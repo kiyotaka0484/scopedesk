@@ -45,7 +45,6 @@ type DraftApiResponse =
 
 export function AiScopeDrafterModal({
   currency,
-  isDemo = false,
   onApply,
 }: {
   currency: string;
@@ -195,16 +194,15 @@ export function AiScopeDrafterModal({
 
           {result && (
             <div className="space-y-4 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4">
-              {isDemo && result.mode === "demo_template" && (
+              {result.mode === "demo_template" && (
                 <details className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-600">
                   <summary className="cursor-pointer font-medium text-zinc-800 select-none">
-                    For buyers: enabling live AI drafting
+                    About this draft
                   </summary>
                   <p className="mt-1.5 leading-relaxed">
-                    This sandbox uses ScopeDesk&apos;s built-in smart template engine so the demo
-                    works instantly without external API usage. When deploying your own instance,
-                    connect an OpenAI or Gemini key using the AI provider section in the README to
-                    switch automatically to live LLM drafting.
+                    This proposal was generated from your brief using ScopeDesk&apos;s built-in
+                    smart drafting templates. Review and adjust deliverables, out-of-scope
+                    boundaries, and payment milestones before sending to your client.
                   </p>
                 </details>
               )}

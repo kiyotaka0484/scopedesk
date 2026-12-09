@@ -216,7 +216,7 @@ export function BillingPanel({
               <CardDescription className="mt-0.5">
                 {isPro
                   ? "Unlimited active projects, custom portal branding, and unlimited change orders."
-                  : `Free tier includes up to ${FREE_MAX_ACTIVE_PROJECTS} active projects and ${FREE_MAX_CHANGE_ORDERS_PER_PROJECT} change order per project.`}
+                  : `Free tier includes up to ${FREE_MAX_ACTIVE_PROJECTS} active projects and ${FREE_MAX_CHANGE_ORDERS_PER_PROJECT} non-declined change order per project (clients can always request more; Pro unlocks quoting beyond 1).`}
                 {currentPeriodEnd && (
                   <span className="mt-1 block text-xs text-zinc-500">
                     Current billing period ends {formatDateTime(currentPeriodEnd)}.
@@ -270,7 +270,9 @@ export function BillingPanel({
           <div className="rounded-lg border border-zinc-200/80 bg-zinc-50/60 p-3.5">
             <p className="text-xs font-medium text-zinc-500">Change orders per project</p>
             <p className="mt-1.5 text-sm font-semibold text-zinc-950">
-              {isPro ? "Unlimited" : `${FREE_MAX_CHANGE_ORDERS_PER_PROJECT} per project`}
+              {isPro
+                ? "Unlimited"
+                : `${FREE_MAX_CHANGE_ORDERS_PER_PROJECT} non-declined per project`}
             </p>
           </div>
 

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  canAddOrQuoteChangeOrder,
   canCreateActiveProject,
   canCreateChangeOrder,
+  countCountedChangeOrders,
   DEFAULT_BRAND_COLOR,
   FREE_MAX_ACTIVE_PROJECTS,
   FREE_MAX_CHANGE_ORDERS_PER_PROJECT,
@@ -42,6 +44,31 @@ describe("plans", () => {
 
     expect(canCreateChangeOrder("pro", 0)).toBe(true);
     expect(canCreateChangeOrder("pro", 42)).toBe(true);
+  });
+
+  it("counts all non-rejected change orders regardless of source and excludes declined orders", () => {
+    const orders = [
+      { id: "co-1", status: "rejected" as const },
+      { id: "co-2", status: "pending" as const },
+    ];
+    expect(countCountedChangeOrders(orders)).toBe(1);
+    expect(canAddOrQuoteChangeOrder("free", orders)).toBe(false);
+    // Quoting co-2 itself excludes co-2 -> 0 other non-rejected orders -> allowed on Free
+    expect(canAddOrQuoteChangeOrder("free", orders, { excludeId: "co-2" })).toBe(true);
+
+    // Second non-rejected order (e.g. client request alongside an existing agency CO) blocks Free quoting
+    const withSecondRequest = [
+      { id: "co-1", status: "approved" as const },
+      { id: "co-2", status: "pending" as const },
+    ];
+    expect(countCountedChangeOrders(withSecondRequest)).toBe(2);
+    expect(canAddOrQuoteChangeOrder("free", withSecondRequest, { excludeId: "co-2" })).toBe(false);
+    expect(canAddOrQuoteChangeOrder("pro", withSecondRequest, { excludeId: "co-2" })).toBe(true);
+
+    // Declined order only: revising & re-sending counts once (allowed on Free)
+    const declinedOnly = [{ id: "co-declined", status: "rejected" as const }];
+    expect(countCountedChangeOrders(declinedOnly)).toBe(0);
+    expect(canAddOrQuoteChangeOrder("free", declinedOnly)).toBe(true);
   });
 
   it("keeps pricing and default branding constants consistent", () => {

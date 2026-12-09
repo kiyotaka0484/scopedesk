@@ -126,10 +126,19 @@ const AUDIT_LABELS: Record<AuditEventType, string> = {
   viewed: "Client portal viewed",
   approved: "Scope signed & locked",
   completed: "Project marked completed",
+  project_reopened: "Project reopened",
+  milestone_paid: "Milestone marked paid",
+  milestone_status_changed: "Milestone status updated",
   change_requested: "Client requested additional work",
   change_quoted: "Change order quote published",
   change_approved: "Change order approved",
   change_rejected: "Change order declined",
+};
+
+const MILESTONE_STATUS_LABELS: Record<string, string> = {
+  pending: "Pending",
+  in_progress: "In progress",
+  paid: "Paid",
 };
 
 /**
@@ -162,7 +171,11 @@ export function formatAuditEventForTimeline(event: {
       : null;
 
   if (coTitle) {
-    const parts: string[] = [`Change order: ${coTitle}`];
+    const parts: string[] = [
+      meta?.source === "revision_resend"
+        ? `Revised change order: ${coTitle}`
+        : `Change order: ${coTitle}`,
+    ];
     if (addedAmount !== null) {
       parts.push(`+${formatCurrency(addedAmount, currency)}`);
     }
@@ -170,6 +183,31 @@ export function formatAuditEventForTimeline(event: {
       parts.push(`+${pluralize(addedDays, "day")}`);
     }
     detailLines.push(parts.join(" · "));
+  }
+
+  if (event.event_type === "milestone_paid" || event.event_type === "milestone_status_changed") {
+    const msTitle =
+      typeof meta?.milestone_title === "string" && meta.milestone_title.trim()
+        ? meta.milestone_title.trim()
+        : null;
+    const msAmount =
+      typeof meta?.amount === "number" && Number.isFinite(meta.amount) ? meta.amount : null;
+    const prevStatus = typeof meta?.previous_status === "string" ? meta.previous_status : null;
+    const nextStatus = typeof meta?.status === "string" ? meta.status : null;
+
+    const parts: string[] = [];
+    if (msTitle) parts.push(msTitle);
+    if (msAmount !== null) parts.push(formatCurrency(msAmount, currency));
+    if (prevStatus && nextStatus && prevStatus !== nextStatus) {
+      const fromLabel = MILESTONE_STATUS_LABELS[prevStatus] ?? prevStatus;
+      const toLabel = MILESTONE_STATUS_LABELS[nextStatus] ?? nextStatus;
+      parts.push(`${fromLabel} → ${toLabel}`);
+    }
+    if (parts.length > 0) detailLines.push(parts.join(" · "));
+  }
+
+  if (event.event_type === "project_reopened") {
+    detailLines.push("Status changed from Completed back to Approved & Locked");
   }
 
   if (event.event_type === "sent" && typeof meta?.client_name === "string" && meta.client_name.trim()) {

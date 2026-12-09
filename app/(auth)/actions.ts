@@ -267,13 +267,13 @@ export async function demoSignInAction(): Promise<AuthFormState> {
   }
 
   try {
-    const [{ tokenHash }, supabase] = await Promise.all([
-      provisionDemoLogin(admin),
-      createClient(),
-    ]);
-
-    const { error } = await supabase.auth.verifyOtp({ type: "email", token_hash: tokenHash });
-    if (error) throw new Error(error.message);
+    const supabase = await createClient();
+    await provisionDemoLogin(admin, {
+      onTokenReady: async (tokenHash) => {
+        const { error } = await supabase.auth.verifyOtp({ type: "email", token_hash: tokenHash });
+        if (error) throw new Error(error.message);
+      },
+    });
   } catch (err) {
     console.error("[demo-login]", err);
     return {

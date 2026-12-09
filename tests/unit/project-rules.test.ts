@@ -96,6 +96,9 @@ describe("project state rules", () => {
       "viewed",
       "approved",
       "completed",
+      "project_reopened",
+      "milestone_paid",
+      "milestone_status_changed",
       "change_requested",
       "change_quoted",
       "change_approved",
@@ -145,5 +148,31 @@ describe("project state rules", () => {
     expect(quoted.detailLines[0]).toContain("Add FAQ page");
     expect(quoted.detailLines[0]).toContain("$650.00");
     expect(quoted.detailLines[0]).toContain("+2 days");
+
+    const milestonePaid = formatAuditEventForTimeline({
+      event_type: "milestone_paid",
+      actor_name: "Northstar Studio",
+      document_hash: null,
+      metadata: {
+        milestone_title: "Kickoff deposit (40%)",
+        amount: 5000,
+        currency: "USD",
+        previous_status: "pending",
+        status: "paid",
+      },
+    });
+    expect(milestonePaid.label).toBe("Milestone marked paid");
+    expect(milestonePaid.detailLines[0]).toContain("Kickoff deposit (40%)");
+    expect(milestonePaid.detailLines[0]).toContain("$5,000.00");
+    expect(milestonePaid.detailLines[0]).toContain("Pending → Paid");
+
+    const reopened = formatAuditEventForTimeline({
+      event_type: "project_reopened",
+      actor_name: "Northstar Studio",
+      document_hash: null,
+      metadata: { previous_status: "completed", status: "approved" },
+    });
+    expect(reopened.label).toBe("Project reopened");
+    expect(reopened.detailLines[0]).toMatch(/reopened|completed/i);
   });
 });

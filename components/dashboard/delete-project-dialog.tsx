@@ -40,9 +40,11 @@ export function DeleteProjectDialog({
   const [open, setOpen] = useState(false);
 
   function handleDelete() {
-    // Optimistically remove the card & navigate away immediately so deletion
-    // feels instantaneous, then perform the server delete in the background
-    // with rollback + error toast on failure.
+    // 1. Mark deleted in the shared optimistic store immediately so both
+    //    /dashboard (cards + KPI strip) and /dashboard/projects/[id] reflect
+    //    the deleted state in the very same render frame.
+    // 2. Navigate away immediately BEFORE dispatching the server action so
+    //    Next.js route navigation isn't queued behind the delete round-trip.
     setOpen(false);
     markProjectDeleting(projectId);
     onOptimisticDelete?.();
@@ -51,24 +53,26 @@ export function DeleteProjectDialog({
       router.replace("/dashboard");
     }
 
-    void deleteProjectAction(projectId)
-      .then((res) => {
-        if (!res.ok) {
-          unmarkProjectDeleting(projectId);
-          toast.error(res.error ?? `Could not delete "${projectTitle}".`);
-          router.refresh();
-          return;
-        }
+    setTimeout(() => {
+      void deleteProjectAction(projectId)
+        .then((res) => {
+          if (!res.ok) {
+            unmarkProjectDeleting(projectId);
+            toast.error(res.error ?? `Could not delete "${projectTitle}".`);
+            router.refresh();
+            return;
+          }
 
-        toast.success(`Deleted "${projectTitle}".`);
-        router.refresh();
-        onDeleted?.();
-      })
-      .catch(() => {
-        unmarkProjectDeleting(projectId);
-        toast.error(`Network error while deleting "${projectTitle}".`);
-        router.refresh();
-      });
+          toast.success(`Deleted "${projectTitle}".`);
+          router.refresh();
+          onDeleted?.();
+        })
+        .catch(() => {
+          unmarkProjectDeleting(projectId);
+          toast.error(`Network error while deleting "${projectTitle}".`);
+          router.refresh();
+        });
+    }, 0);
   }
 
   return (

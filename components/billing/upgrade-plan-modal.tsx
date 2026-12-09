@@ -28,7 +28,7 @@ const REASON_COPY: Record<UpgradeReason, { title: string; description: string }>
   },
   change_orders: {
     title: "Free plan change-order limit reached",
-    description: `The Free plan includes ${FREE_MAX_CHANGE_ORDERS_PER_PROJECT} change order per project. Upgrade to ScopeDesk Pro to send unlimited priced change orders.`,
+    description: `The Free plan includes ${FREE_MAX_CHANGE_ORDERS_PER_PROJECT} non-declined change order per project (declined orders don't count, and clients can still submit requests). Upgrade to ScopeDesk Pro to create and quote unlimited change orders.`,
   },
   branding: {
     title: "Custom portal branding is a Pro feature",

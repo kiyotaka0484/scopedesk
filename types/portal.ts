@@ -47,6 +47,7 @@ export type PublicProject = {
   change_orders: Pick<
     ChangeOrder,
     | "id"
+    | "supersedes_id"
     | "title"
     | "description"
     | "added_amount"

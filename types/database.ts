@@ -27,6 +27,9 @@ export type AuditEventType =
   | "viewed"
   | "approved"
   | "completed"
+  | "project_reopened"
+  | "milestone_paid"
+  | "milestone_status_changed"
   | "change_requested"
   | "change_quoted"
   | "change_approved"
@@ -237,6 +240,7 @@ export type Database = {
         Row: {
           id: string;
           project_id: string;
+          supersedes_id: string | null;
           title: string;
           description: string | null;
           added_amount: number;
@@ -252,6 +256,7 @@ export type Database = {
         Insert: {
           id?: string;
           project_id: string;
+          supersedes_id?: string | null;
           title: string;
           description?: string | null;
           added_amount?: number;
@@ -267,6 +272,7 @@ export type Database = {
         Update: {
           id?: string;
           project_id?: string;
+          supersedes_id?: string | null;
           title?: string;
           description?: string | null;
           added_amount?: number;

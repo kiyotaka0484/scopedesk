@@ -50,7 +50,7 @@ Follow this checklist to go from zip/clone to a live running SaaS locally:
   - **Upstash Redis** distributed rate limiting (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`) with automatic in-memory fallback.
   - Security headers (`Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Strict-Transport-Security`), Zod production env validation, `/api/health`, `sitemap.xml`, `robots.txt`, and generated `opengraph-image`.
 - **SaaS Monetization & Billing (`/dashboard/billing`)**
-  - **Free tier**: up to 3 active projects (enforced on create, reopen, and duplicate), 1 change order per project, default ScopeDesk Indigo branding.
+  - **Free tier**: up to 3 active projects (enforced on create, reopen, and duplicate), 1 non-declined change order per project (declined orders don't count and clients can always submit requests; Pro unlocks quoting unlimited), default ScopeDesk Indigo branding.
   - **Pro tier (\$29/mo or \$23/mo billed annually)**: unlimited active projects, unlimited change orders, custom portal branding.
   - Idempotent `/api/stripe/webhook` (`stripe_events`), `past_due` grace-period warning banner, and `current_period_end` display.
 - **Isolated One-Click Demo Sandbox (`/login`)**
@@ -118,7 +118,7 @@ npm run test:e2e     # Playwright E2E suite against `next start`
 npm run build        # Production Next.js build
 ```
 
-- **Vercel Function Region & Database Latency (Important for Production)**: In Vercel **Project Settings → Functions → Function Region**, select the region closest to your Supabase database region (for example, `iad1` for Supabase `us-east-1`, `sin1` for `ap-southeast-1`, or `fra1` for `eu-central-1`). Do **not** hardcode `"regions"` in `vercel.json` so buyers deploying to any region can align functions with their Supabase instance directly in the Vercel dashboard. Matching regions reduces per-query round-trip latency from ~150–250ms to ~15–40ms across dashboard loads, demo sign-in, and project duplication.
+- **Vercel Function Region & Database Latency (Important for Production)**: In Vercel **Project Settings → Functions → Function Region**, select the region closest to your Supabase database region (for example, `iad1` for Supabase `us-east-1`, `sin1` for `ap-southeast-1`, or `fra1` for `eu-central-1`). Do **not** hardcode `"regions"` in `vercel.json` so buyers deploying to any region can align functions with their Supabase instance directly in the Vercel dashboard. For example, on our reference deployment (`Vercel Functions: iad1 (US East)` talking to `Supabase: ap-southeast-1 (Singapore)`), each cross-ocean database round trip adds ~220–280ms; switching Vercel Functions to `sin1` to match `ap-southeast-1` drops per-query round-trip latency to ~15–40ms across dashboard loads, demo sign-in, and project duplication.
 - **Rate limiting note**: In production with multiple serverless instances, configure `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. Without them, `lib/rate-limit.ts` uses an in-memory map per instance.
 - **Playwright E2E note**: Public landing and login specs run against `next start` with zero external dependencies. The full demo -> AI fallback -> client signature -> change order spec automatically skips when live test Supabase credentials are absent.
 - **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` on every push and pull request.

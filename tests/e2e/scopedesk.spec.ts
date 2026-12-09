@@ -305,13 +305,13 @@ test.describe("ScopeDesk public & E2E flows", () => {
       const markPaidBtn = page.getByRole("button", { name: /^mark paid$/i }).first();
       await expect(markPaidBtn).toBeEnabled();
       await markPaidBtn.click();
-      await expect(page.getByText(/milestone updated to paid/i)).toBeVisible();
+      await expect(page.getByText(/milestone marked as paid/i)).toBeVisible();
       await expect(page.getByText("$4,000.00")).toBeVisible();
 
       // Persist across a hard reload
       await page.reload();
       await expect(page.getByText("$4,000.00")).toBeVisible();
-      await expect(page.getByLabel("Update milestone status").first()).toHaveValue("paid");
+      await expect(page.getByLabel("Milestone status").first()).toHaveValue("paid");
 
       // Create a priced change order
       await page.getByRole("button", { name: /new change order/i }).click();
@@ -322,9 +322,13 @@ test.describe("ScopeDesk public & E2E flows", () => {
       await page.getByRole("button", { name: /confirm & publish quote/i }).click();
       await expect(page.getByText("Add multilingual footer")).toBeVisible();
 
-      // Client approves the change order in the portal
+      // Client must type their name (not prefilled) before approving the change order in the portal
       await clientPage.reload();
       await expect(clientPage.getByText("Add multilingual footer")).toBeVisible();
+      const coNameInput = clientPage.getByLabel(/full name to approve or decline change order/i);
+      await expect(coNameInput).toHaveValue("");
+      await expect(clientPage.getByRole("button", { name: /approve \(\+/i })).toBeDisabled();
+      await coNameInput.fill("Maya Chen");
       await clientPage.getByRole("button", { name: /approve \(\+/i }).click();
       await expect(clientPage.getByText(/approved by maya chen/i)).toBeVisible();
 
@@ -332,7 +336,7 @@ test.describe("ScopeDesk public & E2E flows", () => {
       await page.reload();
       await expect(page.getByText("Change order: Add multilingual footer")).toBeVisible();
       await page.getByRole("button", { name: /^mark paid$/i }).last().click();
-      await expect(page.getByText(/milestone updated to paid/i)).toBeVisible();
+      await expect(page.getByText(/milestone marked as paid/i)).toBeVisible();
       await page.reload();
       await expect(page.getByText("$4,750.00")).toBeVisible();
     } finally {

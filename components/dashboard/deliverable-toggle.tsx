@@ -17,6 +17,8 @@ export function DeliverableToggle({
   isCompleted,
   disabled = false,
   disabledReason,
+  pending: externalPending,
+  onToggle,
 }: {
   itemId: string;
   projectId: string;
@@ -25,15 +27,26 @@ export function DeliverableToggle({
   isCompleted: boolean;
   disabled?: boolean;
   disabledReason?: string;
+  pending?: boolean;
+  onToggle?: (nextCompleted: boolean) => void;
 }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
-  const [optimisticCompleted, setOptimisticCompleted] = useOptimistic(isCompleted);
+  const [internalPending, startTransition] = useTransition();
+  const [internalOptimisticCompleted, setInternalOptimisticCompleted] = useOptimistic(isCompleted);
+
+  const isControlled = typeof onToggle === "function";
+  const isPending = isControlled ? Boolean(externalPending) : internalPending;
+  const displayCompleted = isControlled ? isCompleted : internalOptimisticCompleted;
 
   function handleToggle(checked: boolean) {
     if (disabled) return;
+    if (isControlled) {
+      onToggle(checked);
+      return;
+    }
+
     startTransition(async () => {
-      setOptimisticCompleted(checked);
+      setInternalOptimisticCompleted(checked);
       const fd = new FormData();
       fd.set("itemId", itemId);
       fd.set("projectId", projectId);
@@ -60,7 +73,7 @@ export function DeliverableToggle({
       )}
     >
       <Checkbox
-        checked={optimisticCompleted}
+        checked={displayCompleted}
         disabled={disabled || isPending}
         aria-disabled={disabled}
         onCheckedChange={(checked) => handleToggle(Boolean(checked))}
@@ -70,7 +83,7 @@ export function DeliverableToggle({
         <p
           className={cn(
             "text-sm font-medium transition-colors",
-            optimisticCompleted ? "text-zinc-400 line-through" : "text-zinc-900",
+            displayCompleted ? "text-zinc-400 line-through" : "text-zinc-900",
           )}
         >
           {title}

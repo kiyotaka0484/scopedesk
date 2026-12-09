@@ -1,11 +1,14 @@
 import {
   CheckCircle2,
+  CircleDollarSign,
   Eye,
   FilePlus2,
   Flag,
   History,
   Lock,
   Receipt,
+  RefreshCw,
+  RotateCcw,
   Send,
   ShieldCheck,
   XCircle,
@@ -38,6 +41,18 @@ const EVENT_VISUALS: Record<
   completed: {
     icon: Flag,
     badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  },
+  project_reopened: {
+    icon: RotateCcw,
+    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  },
+  milestone_paid: {
+    icon: CircleDollarSign,
+    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  },
+  milestone_status_changed: {
+    icon: RefreshCw,
+    badgeClass: "bg-sky-50 text-sky-700 border-sky-200",
   },
   change_requested: {
     icon: FilePlus2,
