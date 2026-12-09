@@ -21,6 +21,14 @@ export type MilestoneStatus = "pending" | "in_progress" | "paid";
 export type ChangeOrderStatus = "pending" | "approved" | "rejected";
 export type ChangeOrderSource = "agency" | "client";
 export type PlanTier = "free" | "pro";
+export type SubscriptionStatus = "active" | "trialing" | "past_due" | "canceled" | "unpaid";
+export type AuditEventType =
+  | "sent"
+  | "viewed"
+  | "approved"
+  | "change_requested"
+  | "change_approved"
+  | "change_rejected";
 
 export type Database = {
   public: {
@@ -34,6 +42,9 @@ export type Database = {
           currency: string;
           plan_tier: PlanTier;
           stripe_customer_id: string | null;
+          subscription_status: SubscriptionStatus | null;
+          current_period_end: string | null;
+          is_demo: boolean;
           created_at: string;
           updated_at: string;
         };
@@ -45,6 +56,9 @@ export type Database = {
           currency?: string;
           plan_tier?: PlanTier;
           stripe_customer_id?: string | null;
+          subscription_status?: SubscriptionStatus | null;
+          current_period_end?: string | null;
+          is_demo?: boolean;
           created_at?: string;
           updated_at?: string;
         };
@@ -56,6 +70,9 @@ export type Database = {
           currency?: string;
           plan_tier?: PlanTier;
           stripe_customer_id?: string | null;
+          subscription_status?: SubscriptionStatus | null;
+          current_period_end?: string | null;
+          is_demo?: boolean;
           created_at?: string;
           updated_at?: string;
         };
@@ -76,6 +93,7 @@ export type Database = {
           locked_at: string | null;
           approved_by_name: string | null;
           approved_at: string | null;
+          signed_document_hash: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -93,6 +111,7 @@ export type Database = {
           locked_at?: string | null;
           approved_by_name?: string | null;
           approved_at?: string | null;
+          signed_document_hash?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -110,6 +129,7 @@ export type Database = {
           locked_at?: string | null;
           approved_by_name?: string | null;
           approved_at?: string | null;
+          signed_document_hash?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -267,6 +287,68 @@ export type Database = {
           },
         ];
       };
+      audit_events: {
+        Row: {
+          id: string;
+          project_id: string;
+          event_type: AuditEventType;
+          actor_name: string | null;
+          ip_hash: string | null;
+          user_agent: string | null;
+          document_hash: string | null;
+          metadata: Json;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          project_id: string;
+          event_type: AuditEventType;
+          actor_name?: string | null;
+          ip_hash?: string | null;
+          user_agent?: string | null;
+          document_hash?: string | null;
+          metadata?: Json;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          project_id?: string;
+          event_type?: AuditEventType;
+          actor_name?: string | null;
+          ip_hash?: string | null;
+          user_agent?: string | null;
+          document_hash?: string | null;
+          metadata?: Json;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "audit_events_project_id_fkey";
+            columns: ["project_id"];
+            isOneToOne: false;
+            referencedRelation: "projects";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      stripe_events: {
+        Row: {
+          id: string;
+          event_type: string;
+          processed_at: string;
+        };
+        Insert: {
+          id: string;
+          event_type: string;
+          processed_at?: string;
+        };
+        Update: {
+          id?: string;
+          event_type?: string;
+          processed_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -309,3 +391,5 @@ export type Project = Tables<"projects">;
 export type ScopeItem = Tables<"scope_items">;
 export type Milestone = Tables<"milestones">;
 export type ChangeOrder = Tables<"change_orders">;
+export type AuditEvent = Tables<"audit_events">;
+export type StripeEvent = Tables<"stripe_events">;

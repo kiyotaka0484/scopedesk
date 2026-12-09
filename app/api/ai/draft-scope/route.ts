@@ -125,7 +125,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "Authentication required." }, { status: 401 });
   }
 
-  const limit = rateLimit(`ai-draft:${user.id}:${clientIp(request.headers)}`, 20, 300_000);
+  const limit = await rateLimit(`ai-draft:${user.id}:${clientIp(request.headers)}`, 20, 300_000);
   if (!limit.allowed) {
     return NextResponse.json(
       { ok: false, error: "Too many AI draft requests. Please wait a few minutes." },

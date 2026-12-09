@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   CreditCard,
@@ -22,6 +23,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { formatDate } from "@/lib/format";
 import {
   FREE_MAX_ACTIVE_PROJECTS,
   FREE_MAX_CHANGE_ORDERS_PER_PROJECT,
@@ -30,7 +32,7 @@ import {
   isProPlan,
 } from "@/lib/plans";
 import { cn } from "@/lib/utils";
-import type { PlanTier } from "@/types/database";
+import type { PlanTier, SubscriptionStatus } from "@/types/database";
 
 const FREE_ITEMS = [
   `Up to ${FREE_MAX_ACTIVE_PROJECTS} active projects`,
@@ -53,12 +55,18 @@ export function BillingPanel({
   activeProjectCount,
   hasStripeCustomer,
   stripeConfigured,
+  isDemo,
+  subscriptionStatus,
+  currentPeriodEnd,
   checkoutStatus,
 }: {
   planTier: PlanTier;
   activeProjectCount: number;
   hasStripeCustomer: boolean;
   stripeConfigured: boolean;
+  isDemo: boolean;
+  subscriptionStatus?: SubscriptionStatus | null;
+  currentPeriodEnd?: string | null;
   checkoutStatus?: "success" | "cancelled";
 }) {
   const [annual, setAnnual] = useState(false);
@@ -66,6 +74,7 @@ export function BillingPanel({
   const [isSimulating, startSimulateTransition] = useTransition();
 
   const isPro = isProPlan(planTier);
+  const canSimulateDemoPlan = !stripeConfigured && isDemo;
   const proDisplayPrice = annual ? PRO_ANNUAL_MONTHLY_PRICE_USD : PRO_MONTHLY_PRICE_USD;
   const usagePercent = isPro
     ? 100
@@ -135,6 +144,40 @@ export function BillingPanel({
         </div>
       )}
 
+      {subscriptionStatus === "past_due" && (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" />
+            <div>
+              <p className="font-semibold">Payment past due — Pro grace period active</p>
+              <p className="text-xs text-amber-900">
+                Your latest subscription invoice failed. Your Pro features remain active during the
+                grace period; please update your payment method in Stripe to avoid downgrade.
+              </p>
+            </div>
+          </div>
+          {stripeConfigured && hasStripeCustomer && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={checkoutLoading}
+              onClick={handleStripeCheckout}
+              className="shrink-0"
+            >
+              {checkoutLoading ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <CreditCard className="size-3.5" />
+              )}
+              Update payment method
+            </Button>
+          )}
+        </div>
+      )}
+
       {/* Current Plan & Usage Summary */}
       <Card className="border-zinc-200/90 bg-white shadow-2xs">
         <CardHeader className="border-b border-zinc-100 pb-4">
@@ -152,11 +195,24 @@ export function BillingPanel({
                 >
                   {planTier}
                 </Badge>
+                {subscriptionStatus === "past_due" && (
+                  <Badge
+                    variant="outline"
+                    className="border-amber-300 bg-amber-50 text-amber-800 uppercase"
+                  >
+                    Past due
+                  </Badge>
+                )}
               </CardTitle>
               <CardDescription className="mt-0.5">
                 {isPro
                   ? "Unlimited active projects, custom portal branding, and unlimited change orders."
                   : `Free tier includes up to ${FREE_MAX_ACTIVE_PROJECTS} active projects and ${FREE_MAX_CHANGE_ORDERS_PER_PROJECT} change order per project.`}
+                {currentPeriodEnd && (
+                  <span className="mt-1 block text-xs text-zinc-500">
+                    Current billing period ends {formatDate(currentPeriodEnd)}.
+                  </span>
+                )}
               </CardDescription>
             </div>
 
@@ -218,8 +274,8 @@ export function BillingPanel({
         </CardContent>
       </Card>
 
-      {/* Demo Mode Upgrade Simulation (only when STRIPE_SECRET_KEY is not configured) */}
-      {!stripeConfigured && (
+      {/* Demo Mode Upgrade Simulation (only inside demo sandbox when STRIPE_SECRET_KEY is absent) */}
+      {canSimulateDemoPlan && (
         <Card className="border-amber-200/80 bg-amber-50/40 shadow-2xs">
           <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
@@ -348,7 +404,7 @@ export function BillingPanel({
                 <Button type="button" variant="outline" className="w-full" disabled>
                   Active on Free
                 </Button>
-              ) : !stripeConfigured ? (
+              ) : canSimulateDemoPlan ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -358,7 +414,7 @@ export function BillingPanel({
                 >
                   Downgrade to Free (Demo Mode)
                 </Button>
-              ) : (
+              ) : stripeConfigured ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -367,6 +423,10 @@ export function BillingPanel({
                   onClick={handleStripeCheckout}
                 >
                   Manage in Stripe Portal
+                </Button>
+              ) : (
+                <Button type="button" variant="outline" className="w-full" disabled>
+                  Managed by administrator
                 </Button>
               )}
             </CardFooter>
@@ -428,6 +488,10 @@ export function BillingPanel({
                   ) : (
                     `Upgrade to Pro — $${proDisplayPrice}/mo`
                   )}
+                </Button>
+              ) : !canSimulateDemoPlan ? (
+                <Button type="button" variant="outline" className="w-full" disabled>
+                  {isPro ? "Active on Pro" : "Stripe billing not configured"}
                 </Button>
               ) : isPro ? (
                 <Button type="button" variant="outline" className="w-full" disabled>

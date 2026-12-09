@@ -24,7 +24,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "Authentication required." }, { status: 401 });
   }
 
-  const limit = rateLimit(`stripe-checkout:${user.id}:${clientIp(request.headers)}`, 10, 60_000);
+  const limit = await rateLimit(
+    `stripe-checkout:${user.id}:${clientIp(request.headers)}`,
+    10,
+    60_000,
+  );
   if (!limit.allowed) {
     return NextResponse.json(
       { ok: false, error: "Too many billing requests. Please wait a minute." },

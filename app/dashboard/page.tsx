@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import {
   CheckCircle2,
   Clock,
+  ExternalLink,
   FolderKanban,
   Lock,
   Sparkles,
@@ -14,8 +15,8 @@ import DashboardLoading from "@/app/dashboard/loading";
 import { NewProposalButton } from "@/components/dashboard/new-proposal-button";
 import { ProjectsList } from "@/components/dashboard/projects-list";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { isDemoUserEmail } from "@/lib/demo/session";
 import { isSupabaseConfigured } from "@/lib/env";
 import { formatCurrency } from "@/lib/format";
 import {
@@ -43,7 +44,7 @@ async function DashboardContent() {
   const [{ data: profile }, { data: projects }] = await Promise.all([
     supabase
       .from("profiles")
-      .select("full_name, agency_name, currency, plan_tier")
+      .select("full_name, agency_name, currency, plan_tier, is_demo")
       .eq("id", user.id)
       .maybeSingle(),
     supabase
@@ -56,8 +57,11 @@ async function DashboardContent() {
   const list = projects ?? [];
   const defaultCurrency = profile?.currency ?? "USD";
   const planTier = profile?.plan_tier ?? "free";
-  const isDemo = isDemoUserEmail(user.email);
+  const isDemo = Boolean(profile?.is_demo);
   const agencyName = profile?.agency_name || profile?.full_name || "Your Workspace";
+  const awaitingSignatureProject = list.find((p) => p.status === "sent") ?? null;
+  const clientViewProject =
+    awaitingSignatureProject ?? list.find((p) => p.status !== "draft") ?? null;
 
   const activeProjects = list.filter((p) => p.status !== "completed");
   const atProjectLimit = !canCreateActiveProject(planTier, activeProjects.length);
@@ -131,6 +135,17 @@ async function DashboardContent() {
               </p>
             </div>
           </div>
+          {clientViewProject && (
+            <Link
+              href={`/p/${clientViewProject.public_slug}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonVariants({ size: "sm", className: "shrink-0" })}
+            >
+              Try the client view
+              <ExternalLink className="size-3.5" />
+            </Link>
+          )}
         </div>
       )}
 

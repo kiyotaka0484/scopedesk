@@ -1,10 +1,18 @@
 import type {
+  AuditEvent,
   ChangeOrder,
   Milestone,
   Profile,
   Project,
   ScopeItem,
 } from "./database";
+
+export type PortalSignatureEvent = Pick<
+  AuditEvent,
+  "id" | "actor_name" | "document_hash" | "created_at"
+> & {
+  event_type: "approved" | "change_approved" | "change_rejected";
+};
 
 /**
  * Client-safe payload returned by the `get_public_project` RPC.
@@ -24,6 +32,7 @@ export type PublicProject = {
     | "locked_at"
     | "approved_by_name"
     | "approved_at"
+    | "signed_document_hash"
     | "created_at"
   >;
   agency: Pick<Profile, "agency_name" | "full_name" | "brand_color">;
@@ -49,9 +58,15 @@ export type PublicProject = {
     | "approved_at"
     | "created_at"
   >[];
+  signature_events: PortalSignatureEvent[];
 };
 
 /** Standard JSON envelope returned by the public API route handlers. */
 export type ApiResult<T = undefined> =
-  | { ok: true; data?: T; message?: string }
+  | {
+      ok: true;
+      data?: T;
+      message?: string;
+      signatureEvent?: PortalSignatureEvent | null;
+    }
   | { ok: false; error: string; fieldErrors?: Record<string, string[]> };

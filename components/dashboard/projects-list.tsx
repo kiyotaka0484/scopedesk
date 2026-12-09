@@ -1,15 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useMemo, useState, useTransition } from "react";
 import {
   ArrowUpRight,
+  Copy,
   FolderKanban,
   Lock,
   Search,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
 
+import { duplicateProjectAction } from "@/app/dashboard/actions";
+import { UpgradePlanModal } from "@/components/billing/upgrade-plan-modal";
 import { CopyLinkButton } from "@/components/dashboard/copy-link-button";
 import { DeleteProjectDialog } from "@/components/dashboard/delete-project-dialog";
 import { NewProposalButton } from "@/components/dashboard/new-proposal-button";
@@ -50,8 +55,36 @@ export function ProjectsList({
   projects: ProjectWithRelations[];
   atProjectLimit?: boolean;
 }) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | ProjectStatus>("all");
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
+  const [, startDuplicateTransition] = useTransition();
+
+  function handleDuplicate(projectId: string) {
+    if (atProjectLimit) {
+      setUpgradeOpen(true);
+      return;
+    }
+
+    setDuplicatingId(projectId);
+    startDuplicateTransition(async () => {
+      try {
+        const res = await duplicateProjectAction(projectId);
+        if (!res.ok) {
+          if (res.code === "PLAN_LIMIT_PROJECTS") setUpgradeOpen(true);
+          toast.error(res.error ?? "Could not duplicate proposal.");
+          return;
+        }
+        toast.success("Proposal duplicated as a new draft.");
+        if (res.id) router.push(`/dashboard/projects/${res.id}`);
+        else router.refresh();
+      } finally {
+        setDuplicatingId(null);
+      }
+    });
+  }
 
   const counts = useMemo(() => {
     const map: Record<"all" | ProjectStatus, number> = {
@@ -100,6 +133,11 @@ export function ProjectsList({
 
   return (
     <div className="space-y-4">
+      <UpgradePlanModal
+        open={upgradeOpen}
+        onOpenChange={setUpgradeOpen}
+        reason="projects"
+      />
       {/* Search + Status Filter Bar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by status">
@@ -271,6 +309,20 @@ export function ProjectsList({
                             <CopyLinkButton slug={project.public_slug} />
                           </>
                         )}
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={duplicatingId === project.id}
+                          onClick={() => handleDuplicate(project.id)}
+                          aria-label={`Duplicate ${project.title}`}
+                        >
+                          <Copy className="size-3.5" />
+                          <span className="hidden sm:inline">
+                            {duplicatingId === project.id ? "Copying..." : "Duplicate"}
+                          </span>
+                        </Button>
 
                         <DeleteProjectDialog
                           projectId={project.id}

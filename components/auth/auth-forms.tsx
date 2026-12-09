@@ -59,10 +59,10 @@ export function DemoSignInButton({
       >
         <div className="mb-2.5 flex items-start justify-between gap-2">
           <div>
-            <p className="text-sm font-medium text-zinc-900">One-Click Demo Account</p>
+            <p className="text-sm font-medium text-zinc-900">One-Click Demo Sandbox</p>
             <p className="mt-0.5 text-xs leading-relaxed text-zinc-600">
-              Signs into <span className="font-medium text-zinc-800">Northstar Studio</span> with 3
-              seeded projects, scope shields, and 1 pending change order.
+              Starts your own private <span className="font-medium text-zinc-800">Northstar Studio</span>{" "}
+              sandbox with 3 seeded projects, scope shields, and 1 pending change order.
             </p>
           </div>
           <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">

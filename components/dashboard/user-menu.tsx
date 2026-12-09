@@ -24,14 +24,16 @@ export function UserMenu({
   agencyName,
   email,
   planTier,
+  isDemo = false,
 }: {
   fullName: string | null;
   agencyName: string | null;
   email: string;
   planTier: PlanTier;
+  isDemo?: boolean;
 }) {
   const [isPending, startTransition] = useTransition();
-  const displayName = agencyName || fullName || email;
+  const displayName = agencyName || fullName || email || "Workspace";
 
   return (
     <DropdownMenu>
@@ -57,7 +59,11 @@ export function UserMenu({
                 {planTier}
               </Badge>
             </div>
-            <span className="truncate text-xs font-normal text-zinc-500">{email}</span>
+            {(isDemo || email) && (
+              <span className="truncate text-xs font-normal text-zinc-500">
+                {isDemo ? "Demo sandbox session" : email}
+              </span>
+            )}
           </DropdownMenuLabel>
         </DropdownMenuGroup>
 

@@ -54,6 +54,14 @@ export function formatDateTime(value: string | null | undefined) {
   return Number.isNaN(date.getTime()) ? "—" : dateTimeFormatter.format(date);
 }
 
+/** Formats an ISO timestamp strictly in UTC, e.g. `2026-12-09 09:45:12 UTC`. */
+export function formatUtcTimestamp(value: string | null | undefined) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
+
 export function initials(name: string | null | undefined) {
   if (!name) return "?";
   return name

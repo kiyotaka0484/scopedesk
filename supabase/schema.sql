@@ -82,11 +82,29 @@ create table if not exists public.profiles (
                        check (brand_color ~ '^#[0-9A-Fa-f]{6}$'),
   currency           text not null default 'USD'
                        check (currency ~ '^[A-Z]{3}$'),
-  plan_tier          public.plan_tier not null default 'free',
-  stripe_customer_id text unique,
-  created_at         timestamptz not null default now(),
-  updated_at         timestamptz not null default now()
+  plan_tier           public.plan_tier not null default 'free',
+  stripe_customer_id  text unique,
+  subscription_status text check (subscription_status is null or subscription_status in ('active', 'trialing', 'past_due', 'canceled', 'unpaid')),
+  current_period_end  timestamptz,
+  is_demo             boolean not null default false,
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now()
 );
+
+alter table public.profiles
+  add column if not exists is_demo boolean not null default false,
+  add column if not exists subscription_status text,
+  add column if not exists current_period_end timestamptz;
+
+do $$ begin
+  alter table public.profiles
+    add constraint profiles_subscription_status_check
+      check (subscription_status is null or subscription_status in ('active', 'trialing', 'past_due', 'canceled', 'unpaid'));
+exception when duplicate_object then null; end $$;
+
+create index if not exists profiles_is_demo_created_at_idx
+  on public.profiles (created_at)
+  where is_demo = true;
 
 drop trigger if exists profiles_set_updated_at on public.profiles;
 create trigger profiles_set_updated_at
@@ -133,11 +151,12 @@ create table if not exists public.projects (
   status           public.project_status not null default 'draft',
   total_amount     numeric(12, 2) not null default 0 check (total_amount >= 0),
   currency         text not null default 'USD' check (currency ~ '^[A-Z]{3}$'),
-  locked_at        timestamptz,
-  approved_by_name text check (char_length(approved_by_name) <= 160),
-  approved_at      timestamptz,
-  created_at       timestamptz not null default now(),
-  updated_at       timestamptz not null default now(),
+  locked_at            timestamptz,
+  approved_by_name     text check (char_length(approved_by_name) <= 160),
+  approved_at          timestamptz,
+  signed_document_hash text check (char_length(signed_document_hash) <= 128),
+  created_at           timestamptz not null default now(),
+  updated_at           timestamptz not null default now(),
   -- An approved/completed project must carry a signature and a lock.
   constraint projects_approval_consistency check (
     (status in ('draft', 'sent') and locked_at is null and approved_at is null and approved_by_name is null)
@@ -145,6 +164,9 @@ create table if not exists public.projects (
     (status in ('approved', 'completed') and locked_at is not null and approved_at is not null and approved_by_name is not null)
   )
 );
+
+alter table public.projects
+  add column if not exists signed_document_hash text;
 
 create index if not exists projects_user_id_created_at_idx
   on public.projects (user_id, created_at desc);
@@ -176,7 +198,8 @@ begin
   -- UPDATE
   if new.locked_at is distinct from old.locked_at
      or new.approved_at is distinct from old.approved_at
-     or new.approved_by_name is distinct from old.approved_by_name then
+     or new.approved_by_name is distinct from old.approved_by_name
+     or new.signed_document_hash is distinct from old.signed_document_hash then
     raise exception 'Approval fields can only be set by a client signature'
       using errcode = 'insufficient_privilege';
   end if;
@@ -397,6 +420,46 @@ create trigger change_orders_guard_integrity
   for each row execute function public.guard_change_order_integrity();
 
 -- ---------------------------------------------------------------------------
+-- audit_events (service-role writes only; owners may SELECT their projects)
+-- ---------------------------------------------------------------------------
+create table if not exists public.audit_events (
+  id            uuid primary key default gen_random_uuid(),
+  project_id    uuid not null references public.projects (id) on delete cascade,
+  event_type    text not null check (
+                  event_type in (
+                    'sent',
+                    'viewed',
+                    'approved',
+                    'change_requested',
+                    'change_approved',
+                    'change_rejected'
+                  )
+                ),
+  actor_name    text check (char_length(actor_name) <= 160),
+  ip_hash       text check (char_length(ip_hash) <= 128),
+  user_agent    text check (char_length(user_agent) <= 512),
+  document_hash text check (char_length(document_hash) <= 128),
+  metadata      jsonb not null default '{}'::jsonb,
+  created_at    timestamptz not null default now()
+);
+
+create index if not exists audit_events_project_created_idx
+  on public.audit_events (project_id, created_at desc);
+
+create index if not exists audit_events_viewed_dedup_idx
+  on public.audit_events (project_id, event_type, ip_hash, created_at desc)
+  where event_type = 'viewed';
+
+-- ---------------------------------------------------------------------------
+-- stripe_events (webhook idempotency log; service-role only)
+-- ---------------------------------------------------------------------------
+create table if not exists public.stripe_events (
+  id           text primary key,
+  event_type   text not null,
+  processed_at timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------------
 -- Row Level Security
 -- ---------------------------------------------------------------------------
 alter table public.profiles      enable row level security;
@@ -404,6 +467,8 @@ alter table public.projects      enable row level security;
 alter table public.scope_items   enable row level security;
 alter table public.milestones    enable row level security;
 alter table public.change_orders enable row level security;
+alter table public.audit_events  enable row level security;
+alter table public.stripe_events enable row level security;
 
 -- Ownership helper (SECURITY DEFINER avoids recursive RLS evaluation and keeps
 -- child-table policies fast and readable).
@@ -436,7 +501,8 @@ create policy "profiles_update_own" on public.profiles
   using (id = (select auth.uid()))
   with check (id = (select auth.uid()));
 
--- Column-level privileges: users may NOT self-upgrade plan_tier or set billing ids.
+-- Column-level privileges: users may NOT self-upgrade plan_tier, set billing ids,
+-- or toggle is_demo.
 revoke all on public.profiles from anon;
 revoke insert, update, delete on public.profiles from authenticated;
 grant select on public.profiles to authenticated;
@@ -489,6 +555,18 @@ grant select, insert, update, delete
   on public.projects, public.scope_items, public.milestones, public.change_orders
   to authenticated;
 
+-- audit_events: project owners can read; only service_role may write.
+drop policy if exists "audit_events_select_own" on public.audit_events;
+create policy "audit_events_select_own" on public.audit_events
+  for select to authenticated
+  using (public.owns_project(project_id));
+
+revoke all on public.audit_events from anon, authenticated;
+grant select on public.audit_events to authenticated;
+
+-- stripe_events: strictly server-only (service_role bypasses RLS).
+revoke all on public.stripe_events from anon, authenticated;
+
 -- ---------------------------------------------------------------------------
 -- Public portal read RPC
 -- ---------------------------------------------------------------------------
@@ -512,10 +590,11 @@ as $$
       'status',           p.status,
       'total_amount',     p.total_amount,
       'currency',         p.currency,
-      'locked_at',        p.locked_at,
-      'approved_by_name', p.approved_by_name,
-      'approved_at',      p.approved_at,
-      'created_at',       p.created_at
+      'locked_at',            p.locked_at,
+      'approved_by_name',     p.approved_by_name,
+      'approved_at',          p.approved_at,
+      'signed_document_hash', p.signed_document_hash,
+      'created_at',           p.created_at
     ),
     'agency', jsonb_build_object(
       'agency_name', pr.agency_name,
@@ -546,6 +625,18 @@ as $$
         'created_at', c.created_at
       ) order by c.created_at desc)
       from public.change_orders c where c.project_id = p.id
+    ), '[]'::jsonb),
+    'signature_events', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', ae.id,
+        'event_type', ae.event_type,
+        'actor_name', ae.actor_name,
+        'document_hash', ae.document_hash,
+        'created_at', ae.created_at
+      ) order by ae.created_at asc)
+      from public.audit_events ae
+      where ae.project_id = p.id
+        and ae.event_type in ('approved', 'change_approved', 'change_rejected')
     ), '[]'::jsonb)
   )
   from public.projects p

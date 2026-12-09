@@ -32,7 +32,7 @@ async function BillingContent({ searchParams }: { searchParams: SearchParams }) 
   const [{ data: profile }, { count: activeProjectCount }] = await Promise.all([
     supabase
       .from("profiles")
-      .select("plan_tier, stripe_customer_id")
+      .select("plan_tier, stripe_customer_id, subscription_status, current_period_end, is_demo")
       .eq("id", user.id)
       .maybeSingle(),
     supabase
@@ -58,6 +58,9 @@ async function BillingContent({ searchParams }: { searchParams: SearchParams }) 
         activeProjectCount={activeProjectCount ?? 0}
         hasStripeCustomer={Boolean(profile?.stripe_customer_id)}
         stripeConfigured={isStripeConfigured()}
+        isDemo={Boolean(profile?.is_demo)}
+        subscriptionStatus={profile?.subscription_status ?? null}
+        currentPeriodEnd={profile?.current_period_end ?? null}
         checkoutStatus={checkoutStatus}
       />
     </div>

@@ -1,5 +1,8 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 
+import { recordAuditEvent } from "@/lib/audit";
+import { canRequestChangeOrder } from "@/lib/audit-helpers";
+import { notifyAgencyOwner } from "@/lib/email/notifications";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -18,7 +21,9 @@ export async function POST(
     return NextResponse.json({ ok: false, error: "Invalid proposal link." }, { status: 400 });
   }
 
-  const limit = rateLimit(`change-req:${clientIp(request.headers)}:${parsedSlug.data}`, 10, 60_000);
+  const ip = clientIp(request.headers);
+  const userAgent = request.headers.get("user-agent");
+  const limit = await rateLimit(`change-req:${ip}:${parsedSlug.data}`, 10, 60_000);
   if (!limit.allowed) {
     return NextResponse.json(
       { ok: false, error: "Too many requests. Please wait a minute before trying again." },
@@ -67,21 +72,13 @@ export async function POST(
     return NextResponse.json({ ok: false, error: "Could not load proposal." }, { status: 500 });
   }
 
-  if (!project || project.status === "draft") {
+  if (!project) {
     return NextResponse.json({ ok: false, error: "Proposal not found." }, { status: 404 });
   }
 
-  if (project.status !== "approved") {
-    return NextResponse.json(
-      {
-        ok: false,
-        error:
-          project.status === "sent"
-            ? "Sign and lock the base scope before submitting change requests."
-            : "Completed projects cannot accept new change requests.",
-      },
-      { status: 409 },
-    );
+  const gate = canRequestChangeOrder(project.status);
+  if (!gate.ok) {
+    return NextResponse.json({ ok: false, error: gate.error }, { status: gate.status });
   }
 
   const { data: inserted, error: insertError } = await admin
@@ -108,6 +105,26 @@ export async function POST(
       { status: 500 },
     );
   }
+
+  await recordAuditEvent(admin, {
+    projectId: project.id,
+    eventType: "change_requested",
+    actorName: parsedBody.data.requesterName,
+    ip,
+    userAgent,
+    metadata: {
+      change_order_id: inserted.id,
+      title: inserted.title,
+    },
+  });
+
+  after(async () => {
+    await notifyAgencyOwner(admin, project.id, {
+      type: "change_requested",
+      actorName: parsedBody.data.requesterName,
+      changeOrderTitle: inserted.title,
+    });
+  });
 
   return NextResponse.json(
     {

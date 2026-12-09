@@ -1,10 +1,17 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { ensureDemoWorkspace } from "@/lib/demo/seed";
-import { provisionDemoLogin } from "@/lib/demo/session";
+import {
+  countLiveDemoUsers,
+  DEMO_CREATE_RATE_LIMIT,
+  DEMO_CREATE_WINDOW_MS,
+  DEMO_MAX_LIVE_USERS,
+  provisionDemoLogin,
+} from "@/lib/demo/session";
 import { getAppUrl, isDemoEnabled, isSupabaseConfigured } from "@/lib/env";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -113,9 +120,40 @@ export async function demoSignInAction(): Promise<AuthFormState> {
     };
   }
 
+  const reqHeaders = await headers();
+  const ip = clientIp(reqHeaders);
+  const limit = await rateLimit(
+    `demo-create:${ip}`,
+    DEMO_CREATE_RATE_LIMIT,
+    DEMO_CREATE_WINDOW_MS,
+  );
+  if (!limit.allowed) {
+    const minutes = Math.max(1, Math.ceil(limit.retryAfterSeconds / 60));
+    return {
+      error: `Too many demo workspaces started from this network. Please try again in about ${minutes} ${minutes === 1 ? "minute" : "minutes"}, or create a free account.`,
+    };
+  }
+
+  let liveDemoCount: number;
   try {
-    const { userId, tokenHash } = await provisionDemoLogin(admin);
-    await ensureDemoWorkspace(admin, userId);
+    liveDemoCount = await countLiveDemoUsers(admin);
+  } catch (err) {
+    console.error("[demo-login:count]", err);
+    return {
+      error:
+        "We couldn't open the demo workspace. Make sure supabase/schema.sql has been applied, then try again.",
+    };
+  }
+
+  if (liveDemoCount >= DEMO_MAX_LIVE_USERS) {
+    return {
+      error:
+        "The live demo sandbox is temporarily at capacity. Please try again shortly, or create a free account to get started right away.",
+    };
+  }
+
+  try {
+    const { tokenHash } = await provisionDemoLogin(admin);
 
     const supabase = await createClient();
     const { error } = await supabase.auth.verifyOtp({ type: "email", token_hash: tokenHash });

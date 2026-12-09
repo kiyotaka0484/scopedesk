@@ -1,13 +1,14 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
+import { AlertTriangle } from "lucide-react";
 
 import { Logo } from "@/components/brand/logo";
+import { DemoSandboxBanner } from "@/components/dashboard/demo-sandbox-banner";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
 import { DashboardNavLinks } from "@/components/dashboard/nav-links";
-import { ResetDemoButton } from "@/components/dashboard/reset-demo-button";
 import { UserMenu } from "@/components/dashboard/user-menu";
 import { Badge } from "@/components/ui/badge";
-import { isDemoUserEmail } from "@/lib/demo/session";
 import { isSupabaseConfigured } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
 
@@ -23,32 +24,77 @@ async function DashboardNavRight() {
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("full_name, agency_name, plan_tier")
+    .select("full_name, agency_name, plan_tier, is_demo")
     .eq("id", user.id)
     .maybeSingle();
 
-  const isDemo = isDemoUserEmail(user.email);
+  const isDemo = Boolean(profile?.is_demo);
 
   return (
     <div className="flex items-center gap-2.5">
       {isDemo && (
-        <>
-          <Badge
-            variant="outline"
-            className="hidden border-amber-200 bg-amber-50 text-amber-800 sm:inline-flex"
-          >
-            Demo mode
-          </Badge>
-          <ResetDemoButton />
-        </>
+        <Badge
+          variant="outline"
+          className="hidden border-amber-200 bg-amber-50 text-amber-800 sm:inline-flex"
+        >
+          Demo sandbox
+        </Badge>
       )}
       <UserMenu
         fullName={profile?.full_name ?? null}
         agencyName={profile?.agency_name ?? null}
-        email={user.email ?? "account@scopedesk.app"}
+        email={user.email ?? ""}
         planTier={profile?.plan_tier ?? "free"}
+        isDemo={isDemo}
       />
     </div>
+  );
+}
+
+async function DemoSandboxBannerSlot() {
+  if (!isSupabaseConfigured()) return null;
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) return null;
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("is_demo, subscription_status")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (!profile?.is_demo && profile?.subscription_status !== "past_due") return null;
+
+  return (
+    <>
+      {profile?.is_demo && <DemoSandboxBanner />}
+      {profile?.subscription_status === "past_due" && (
+        <div
+          role="alert"
+          className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-950 sm:px-6"
+        >
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-medium">
+              <AlertTriangle className="size-3.5 shrink-0 text-amber-700" />
+              <span>
+                Your Pro subscription payment is past due. Update your billing details to avoid
+                interruption.
+              </span>
+            </div>
+            <Link
+              href="/dashboard/billing"
+              className="font-semibold text-amber-950 underline underline-offset-2 hover:text-amber-800"
+            >
+              Manage billing
+            </Link>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -77,6 +123,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </Suspense>
         </div>
       </header>
+
+      <Suspense fallback={null}>
+        <DemoSandboxBannerSlot />
+      </Suspense>
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">{children}</main>
     </div>

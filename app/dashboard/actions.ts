@@ -1,10 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { recordAuditEvent } from "@/lib/audit";
 import { resetDemoWorkspace } from "@/lib/demo/seed";
-import { isDemoUserEmail } from "@/lib/demo/session";
+import { sendProposalToClientEmail } from "@/lib/email/notifications";
 import { isStripeConfigured } from "@/lib/env";
 import {
   canCreateActiveProject,
@@ -15,6 +17,7 @@ import {
   isProPlan,
 } from "@/lib/plans";
 import { generatePublicSlug } from "@/lib/projects";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -39,10 +42,12 @@ import type { MilestoneStatus, PlanTier, ProjectStatus } from "@/types/database"
 export type PlanLimitCode =
   | "PLAN_LIMIT_PROJECTS"
   | "PLAN_LIMIT_CHANGE_ORDERS"
-  | "PLAN_LIMIT_BRANDING";
+  | "PLAN_LIMIT_BRANDING"
+  | "FORBIDDEN";
 
 export type ActionResult<T = undefined> = {
   ok: boolean;
+  status?: number;
   error?: string;
   code?: PlanLimitCode;
   fieldErrors?: FieldErrors;
@@ -68,11 +73,100 @@ export async function signOutAction() {
   redirect("/login");
 }
 
-export async function resetDemoWorkspaceAction(): Promise<ActionResult> {
-  const { user } = await requireAuthUser();
+export async function leaveDemoToSignupAction() {
+  const supabase = await createClient();
+  await supabase.auth.signOut();
+  redirect("/signup");
+}
 
-  if (!user || !isDemoUserEmail(user.email)) {
-    return { ok: false, error: "Demo reset is only available inside the demo account." };
+export type SentDispatchInfo = {
+  publicSlug: string;
+  emailSent: boolean;
+  emailReason?: string;
+};
+
+async function dispatchSentNotificationAndAudit(params: {
+  projectId: string;
+  title: string;
+  clientName: string;
+  clientEmail: string | null;
+  totalAmount: number;
+  currency: string;
+  publicSlug: string;
+  agencyName: string;
+  brandColor?: string | null;
+}): Promise<SentDispatchInfo> {
+  try {
+    const reqHeaders = await headers();
+    const admin = createAdminClient();
+    if (admin) {
+      await recordAuditEvent(admin, {
+        projectId: params.projectId,
+        eventType: "sent",
+        actorName: params.agencyName,
+        ip: clientIp(reqHeaders),
+        userAgent: reqHeaders.get("user-agent"),
+        metadata: { client_name: params.clientName },
+      });
+    }
+  } catch (err) {
+    console.error("[dispatch-sent:audit]", err);
+  }
+
+  if (!params.clientEmail) {
+    return {
+      publicSlug: params.publicSlug,
+      emailSent: false,
+      emailReason: "missing_email",
+    };
+  }
+
+  const emailRes = await sendProposalToClientEmail({
+    to: params.clientEmail,
+    clientName: params.clientName,
+    agencyName: params.agencyName,
+    brandColor: params.brandColor,
+    projectTitle: params.title,
+    totalAmount: params.totalAmount,
+    currency: params.currency,
+    publicSlug: params.publicSlug,
+  });
+
+  return {
+    publicSlug: params.publicSlug,
+    emailSent: emailRes.sent,
+    emailReason: emailRes.sent ? undefined : emailRes.reason,
+  };
+}
+
+export async function resetDemoWorkspaceAction(): Promise<ActionResult> {
+  const { supabase, user } = await requireAuthUser();
+  if (!user) {
+    return { ok: false, status: 401, error: "You must be signed in." };
+  }
+
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("is_demo")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (profileError || !profile?.is_demo) {
+    return {
+      ok: false,
+      status: 403,
+      code: "FORBIDDEN",
+      error: "Forbidden: demo reset is only available inside a demo sandbox.",
+    };
+  }
+
+  const limit = await rateLimit(`demo-reset:${user.id}`, 10, 10 * 60 * 1000);
+  if (!limit.allowed) {
+    return {
+      ok: false,
+      status: 429,
+      error: "Too many demo resets in a short time. Please wait a minute and try again.",
+    };
   }
 
   const admin = createAdminClient();
@@ -83,6 +177,9 @@ export async function resetDemoWorkspaceAction(): Promise<ActionResult> {
   try {
     await resetDemoWorkspace(admin, user.id);
     revalidatePath("/dashboard", "layout");
+    revalidatePath("/dashboard");
+    revalidatePath("/dashboard/billing");
+    revalidatePath("/dashboard/settings");
     return { ok: true };
   } catch (err) {
     console.error("[demo-reset]", err);
@@ -122,7 +219,9 @@ export async function toggleScopeItemAction(formData: FormData): Promise<ActionR
   return { ok: true };
 }
 
-export async function createProjectAction(input: ProposalInput): Promise<ActionResult> {
+export async function createProjectAction(
+  input: ProposalInput,
+): Promise<ActionResult<SentDispatchInfo>> {
   const parsed = proposalInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -136,7 +235,11 @@ export async function createProjectAction(input: ProposalInput): Promise<ActionR
   if (!user) return { ok: false, error: "You must be signed in." };
 
   const [{ data: profile }, { count: activeCount }] = await Promise.all([
-    supabase.from("profiles").select("plan_tier").eq("id", user.id).maybeSingle(),
+    supabase
+      .from("profiles")
+      .select("plan_tier, agency_name, full_name, brand_color")
+      .eq("id", user.id)
+      .maybeSingle(),
     supabase
       .from("projects")
       .select("id", { count: "exact", head: true })
@@ -220,14 +323,29 @@ export async function createProjectAction(input: ProposalInput): Promise<ActionR
     return { ok: false, error: "Could not save deliverables or milestones." };
   }
 
+  let sentInfo: SentDispatchInfo | undefined;
+  if (data.status === "sent") {
+    sentInfo = await dispatchSentNotificationAndAudit({
+      projectId: project.id,
+      title: data.title,
+      clientName: data.clientName,
+      clientEmail: data.clientEmail,
+      totalAmount,
+      currency: data.currency,
+      publicSlug: project.public_slug,
+      agencyName: profile?.agency_name || profile?.full_name || "ScopeDesk Workspace",
+      brandColor: profile?.brand_color,
+    });
+  }
+
   revalidatePath("/dashboard");
-  return { ok: true, id: project.id };
+  return { ok: true, id: project.id, data: sentInfo };
 }
 
 export async function updateProjectAction(
   projectId: string,
   input: ProposalInput,
-): Promise<ActionResult> {
+): Promise<ActionResult<SentDispatchInfo>> {
   const parsedId = uuidSchema.safeParse(projectId);
   if (!parsedId.success) return { ok: false, error: "Invalid project identifier." };
 
@@ -243,12 +361,19 @@ export async function updateProjectAction(
   const { supabase, user } = await requireAuthUser();
   if (!user) return { ok: false, error: "You must be signed in." };
 
-  const { data: existing, error: lookupError } = await supabase
-    .from("projects")
-    .select("id, status, locked_at, public_slug")
-    .eq("id", parsedId.data)
-    .eq("user_id", user.id)
-    .maybeSingle();
+  const [{ data: existing, error: lookupError }, { data: profile }] = await Promise.all([
+    supabase
+      .from("projects")
+      .select("id, status, locked_at, public_slug")
+      .eq("id", parsedId.data)
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("profiles")
+      .select("agency_name, full_name, brand_color")
+      .eq("id", user.id)
+      .maybeSingle(),
+  ]);
 
   if (lookupError || !existing) {
     return { ok: false, error: "Proposal not found." };
@@ -342,10 +467,25 @@ export async function updateProjectAction(
     return { ok: false, error: "Could not save updated deliverables or milestones." };
   }
 
+  let sentInfo: SentDispatchInfo | undefined;
+  if (existing.status === "draft" && data.status === "sent") {
+    sentInfo = await dispatchSentNotificationAndAudit({
+      projectId: existing.id,
+      title: data.title,
+      clientName: data.clientName,
+      clientEmail: data.clientEmail,
+      totalAmount,
+      currency: data.currency,
+      publicSlug: existing.public_slug,
+      agencyName: profile?.agency_name || profile?.full_name || "ScopeDesk Workspace",
+      brandColor: profile?.brand_color,
+    });
+  }
+
   revalidatePath("/dashboard");
   revalidatePath(`/dashboard/projects/${existing.id}`);
   revalidatePath(`/p/${existing.public_slug}`);
-  return { ok: true, id: existing.id };
+  return { ok: true, id: existing.id, data: sentInfo };
 }
 
 export async function deleteProjectAction(projectId: string): Promise<ActionResult> {
@@ -373,39 +513,46 @@ export async function deleteProjectAction(projectId: string): Promise<ActionResu
 export async function updateProjectStatusAction(input: {
   projectId: string;
   status: ProjectStatus;
-}): Promise<ActionResult> {
+}): Promise<ActionResult<SentDispatchInfo>> {
   const parsed = updateProjectStatusSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid status update." };
 
   const { supabase, user } = await requireAuthUser();
   if (!user) return { ok: false, error: "You must be signed in." };
 
-  if (parsed.data.status !== "completed") {
-    const [{ data: profile }, { data: currentProject }, { count: activeCount }] = await Promise.all([
-      supabase.from("profiles").select("plan_tier").eq("id", user.id).maybeSingle(),
-      supabase
-        .from("projects")
-        .select("status")
-        .eq("id", parsed.data.projectId)
-        .eq("user_id", user.id)
-        .maybeSingle(),
-      supabase
-        .from("projects")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", user.id)
-        .neq("status", "completed"),
-    ]);
+  const [{ data: profile }, { data: currentProject }, { count: activeCount }] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("plan_tier, agency_name, full_name, brand_color")
+      .eq("id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("projects")
+      .select("id, status, title, client_name, client_email, total_amount, currency, public_slug")
+      .eq("id", parsed.data.projectId)
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("projects")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", user.id)
+      .neq("status", "completed"),
+  ]);
 
-    if (
-      currentProject?.status === "completed" &&
-      !canCreateActiveProject(profile?.plan_tier, activeCount ?? 0)
-    ) {
-      return {
-        ok: false,
-        code: "PLAN_LIMIT_PROJECTS",
-        error: `Free plan allows up to ${FREE_MAX_ACTIVE_PROJECTS} active projects at a time. Upgrade to Pro to reopen this project.`,
-      };
-    }
+  if (!currentProject) {
+    return { ok: false, error: "Proposal not found." };
+  }
+
+  if (
+    parsed.data.status !== "completed" &&
+    currentProject.status === "completed" &&
+    !canCreateActiveProject(profile?.plan_tier, activeCount ?? 0)
+  ) {
+    return {
+      ok: false,
+      code: "PLAN_LIMIT_PROJECTS",
+      error: `Free plan allows up to ${FREE_MAX_ACTIVE_PROJECTS} active projects at a time. Upgrade to Pro to reopen this project.`,
+    };
   }
 
   const { data: project, error } = await supabase
@@ -421,10 +568,121 @@ export async function updateProjectStatusAction(input: {
     return { ok: false, error: error?.message || "Could not update project status." };
   }
 
+  let sentInfo: SentDispatchInfo | undefined;
+  if (currentProject.status === "draft" && parsed.data.status === "sent") {
+    sentInfo = await dispatchSentNotificationAndAudit({
+      projectId: project.id,
+      title: currentProject.title,
+      clientName: currentProject.client_name,
+      clientEmail: currentProject.client_email,
+      totalAmount: Number(currentProject.total_amount),
+      currency: currentProject.currency,
+      publicSlug: project.public_slug,
+      agencyName: profile?.agency_name || profile?.full_name || "ScopeDesk Workspace",
+      brandColor: profile?.brand_color,
+    });
+  }
+
   revalidatePath("/dashboard");
   revalidatePath(`/dashboard/projects/${project.id}`);
   revalidatePath(`/p/${project.public_slug}`);
-  return { ok: true };
+  return { ok: true, data: sentInfo };
+}
+
+export async function duplicateProjectAction(projectId: string): Promise<ActionResult> {
+  const parsedId = uuidSchema.safeParse(projectId);
+  if (!parsedId.success) return { ok: false, error: "Invalid project identifier." };
+
+  const { supabase, user } = await requireAuthUser();
+  if (!user) return { ok: false, error: "You must be signed in." };
+
+  const [{ data: profile }, { count: activeCount }, { data: source, error: lookupError }] =
+    await Promise.all([
+      supabase.from("profiles").select("plan_tier").eq("id", user.id).maybeSingle(),
+      supabase
+        .from("projects")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", user.id)
+        .neq("status", "completed"),
+      supabase
+        .from("projects")
+        .select("*, scope_items(*), milestones(*)")
+        .eq("id", parsedId.data)
+        .eq("user_id", user.id)
+        .maybeSingle(),
+    ]);
+
+  if (lookupError || !source) {
+    return { ok: false, error: "Proposal not found." };
+  }
+
+  if (!canCreateActiveProject(profile?.plan_tier, activeCount ?? 0)) {
+    return {
+      ok: false,
+      code: "PLAN_LIMIT_PROJECTS",
+      error: `Free plan is limited to ${FREE_MAX_ACTIVE_PROJECTS} active projects. Upgrade to Pro to duplicate this proposal.`,
+    };
+  }
+
+  const copyTitle = `${source.title} (Copy)`.slice(0, 200);
+  const { data: cloned, error: insertError } = await supabase
+    .from("projects")
+    .insert({
+      user_id: user.id,
+      public_slug: generatePublicSlug(copyTitle),
+      title: copyTitle,
+      client_name: source.client_name,
+      client_email: source.client_email,
+      summary: source.summary,
+      currency: source.currency,
+      status: "draft",
+      total_amount: source.total_amount,
+    })
+    .select("id")
+    .single();
+
+  if (insertError || !cloned) {
+    console.error("[duplicate-project]", insertError);
+    return { ok: false, error: "Could not duplicate proposal." };
+  }
+
+  const scopeRows = [...source.scope_items]
+    .sort((a, b) => a.sort_order - b.sort_order)
+    .map((item, idx) => ({
+      project_id: cloned.id,
+      title: item.title,
+      description: item.description,
+      type: item.type,
+      is_completed: false,
+      sort_order: idx,
+    }));
+
+  const milestoneRows = [...source.milestones]
+    .sort((a, b) => a.sort_order - b.sort_order)
+    .map((m, idx) => ({
+      project_id: cloned.id,
+      title: m.title,
+      amount: m.amount,
+      due_date: m.due_date,
+      status: "pending" as const,
+      sort_order: idx,
+    }));
+
+  const [scopeRes, milestoneRes] = await Promise.all([
+    scopeRows.length ? supabase.from("scope_items").insert(scopeRows) : Promise.resolve({ error: null }),
+    milestoneRows.length
+      ? supabase.from("milestones").insert(milestoneRows)
+      : Promise.resolve({ error: null }),
+  ]);
+
+  if (scopeRes.error || milestoneRes.error) {
+    console.error("[duplicate-project:children]", scopeRes.error ?? milestoneRes.error);
+    await supabase.from("projects").delete().eq("id", cloned.id).eq("user_id", user.id);
+    return { ok: false, error: "Could not duplicate proposal items." };
+  }
+
+  revalidatePath("/dashboard");
+  return { ok: true, id: cloned.id };
 }
 
 export async function updateMilestoneStatusAction(input: {
@@ -676,15 +934,32 @@ export async function toggleDemoPlanAction(input: {
   if (isStripeConfigured()) {
     return {
       ok: false,
-      error: "Demo plan simulation is disabled when live Stripe keys are configured.",
+      status: 403,
+      code: "FORBIDDEN",
+      error: "Forbidden (403): demo plan simulation is disabled when Stripe is configured.",
     };
   }
 
   const parsed = toggleDemoPlanSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, error: "Invalid plan selection." };
+  if (!parsed.success) return { ok: false, status: 400, error: "Invalid plan selection." };
 
-  const { user } = await requireAuthUser();
-  if (!user) return { ok: false, error: "You must be signed in." };
+  const { supabase, user } = await requireAuthUser();
+  if (!user) return { ok: false, status: 401, error: "You must be signed in." };
+
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("is_demo")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (profileError || !profile?.is_demo) {
+    return {
+      ok: false,
+      status: 403,
+      code: "FORBIDDEN",
+      error: "Forbidden (403): Demo plan simulation is only available in demo sandbox accounts.",
+    };
+  }
 
   const admin = createAdminClient();
   if (!admin) {
@@ -694,14 +969,26 @@ export async function toggleDemoPlanAction(input: {
     };
   }
 
-  const { error } = await admin
+  const { data: updated, error } = await admin
     .from("profiles")
     .update({ plan_tier: parsed.data.targetTier })
-    .eq("id", user.id);
+    .eq("id", user.id)
+    .eq("is_demo", true)
+    .select("id")
+    .maybeSingle();
 
   if (error) {
     console.error("[toggle-demo-plan]", error);
     return { ok: false, error: "Could not update simulated plan tier." };
+  }
+
+  if (!updated) {
+    return {
+      ok: false,
+      status: 403,
+      code: "FORBIDDEN",
+      error: "Forbidden (403): Demo plan simulation is only available in demo sandbox accounts.",
+    };
   }
 
   revalidatePath("/dashboard", "layout");

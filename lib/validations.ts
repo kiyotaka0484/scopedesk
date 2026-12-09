@@ -18,15 +18,21 @@ const personName = cleanText(160)
 // Auth
 // ---------------------------------------------------------------------------
 
+const normalizedEmail = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .pipe(z.email("Enter a valid email address"));
+
 export const signInSchema = z.object({
-  email: z.email("Enter a valid email address").trim().toLowerCase(),
+  email: normalizedEmail,
   password: z.string().min(1, "Password is required").max(128),
 });
 
 export const signUpSchema = z.object({
   fullName: cleanText(120).pipe(z.string().min(2, "Please enter your name")),
   agencyName: cleanText(120).optional().or(z.literal("")),
-  email: z.email("Enter a valid email address").trim().toLowerCase(),
+  email: normalizedEmail,
   password: z
     .string()
     .min(8, "Use at least 8 characters")

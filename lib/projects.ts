@@ -1,4 +1,4 @@
-import type { ChangeOrder, Milestone, ProjectStatus, ScopeItem } from "@/types/database";
+import type { ChangeOrder, Milestone, ScopeItem } from "@/types/database";
 
 type AmountLike = { added_amount: number | string; status: ChangeOrder["status"] };
 
@@ -30,17 +30,6 @@ export function paidAmount(milestones: Pick<Milestone, "amount" | "status">[]) {
   return milestones
     .filter((m) => m.status === "paid")
     .reduce((sum, m) => sum + Number(m.amount), 0);
-}
-
-export const projectStatusLabel: Record<ProjectStatus, string> = {
-  draft: "Draft",
-  sent: "Awaiting signature",
-  approved: "Signed & locked",
-  completed: "Completed",
-};
-
-export function isLocked(status: ProjectStatus) {
-  return status === "approved" || status === "completed";
 }
 
 /** Builds a readable, unguessable public slug, e.g. "brand-refresh-k3j9x2mq". */

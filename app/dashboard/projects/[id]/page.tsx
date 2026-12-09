@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 
 import DashboardLoading from "@/app/dashboard/loading";
+import { ActivityTimeline } from "@/components/dashboard/activity-timeline";
 import {
   CreateChangeOrderDialog,
   DeleteChangeOrderButton,
@@ -31,6 +32,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { isSupabaseConfigured } from "@/lib/env";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
+import { canCreateActiveProject } from "@/lib/plans";
 import { approvedExtraDays, contractTotal, deliverableProgress, paidAmount } from "@/lib/projects";
 import { createClient } from "@/lib/supabase/server";
 import { SUPPORTED_CURRENCIES, uuidSchema, type SupportedCurrency } from "@/lib/validations";
@@ -53,18 +55,31 @@ async function ProjectDetail({ params }: { params: Promise<{ id: string }> }) {
 
   if (!user) redirect("/login");
 
-  const [{ data: project, error }, { data: profile }] = await Promise.all([
-    supabase
-      .from("projects")
-      .select("*, scope_items(*), milestones(*), change_orders(*)")
-      .eq("id", parsedId.data)
-      .eq("user_id", user.id)
-      .maybeSingle(),
-    supabase.from("profiles").select("plan_tier").eq("id", user.id).maybeSingle(),
-  ]);
+  const [{ data: project, error }, { data: profile }, { count: activeCount }, { data: auditEvents }] =
+    await Promise.all([
+      supabase
+        .from("projects")
+        .select("*, scope_items(*), milestones(*), change_orders(*)")
+        .eq("id", parsedId.data)
+        .eq("user_id", user.id)
+        .maybeSingle(),
+      supabase.from("profiles").select("plan_tier").eq("id", user.id).maybeSingle(),
+      supabase
+        .from("projects")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", user.id)
+        .neq("status", "completed"),
+      supabase
+        .from("audit_events")
+        .select("*")
+        .eq("project_id", parsedId.data)
+        .order("created_at", { ascending: false })
+        .limit(50),
+    ]);
 
   if (error || !project) notFound();
   const planTier = profile?.plan_tier ?? "free";
+  const atProjectLimit = !canCreateActiveProject(planTier, activeCount ?? 0);
 
   const deliverables = [...project.scope_items]
     .filter((s) => s.type === "deliverable")
@@ -312,6 +327,9 @@ async function ProjectDetail({ params }: { params: Promise<{ id: string }> }) {
           </CardContent>
         </Card>
       </div>
+
+      {/* Activity & Audit Trail */}
+      <ActivityTimeline events={auditEvents ?? []} />
     </div>
   );
 
@@ -351,7 +369,9 @@ async function ProjectDetail({ params }: { params: Promise<{ id: string }> }) {
           <ProjectStatusActions
             projectId={project.id}
             projectTitle={project.title}
+            publicSlug={project.public_slug}
             status={project.status}
+            atProjectLimit={atProjectLimit}
           />
         </div>
       </div>

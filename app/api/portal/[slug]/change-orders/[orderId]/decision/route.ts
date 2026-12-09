@@ -1,5 +1,12 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 
+import { recordAuditEvent } from "@/lib/audit";
+import {
+  buildCanonicalChangeOrderSnapshot,
+  canDecideChangeOrder,
+  computeSha256Hex,
+} from "@/lib/audit-helpers";
+import { notifyAgencyOwner } from "@/lib/email/notifications";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -21,7 +28,9 @@ export async function POST(
     return NextResponse.json({ ok: false, error: "Invalid change order link." }, { status: 400 });
   }
 
-  const limit = rateLimit(`co-decision:${clientIp(request.headers)}:${parsedSlug.data}`, 15, 60_000);
+  const ip = clientIp(request.headers);
+  const userAgent = request.headers.get("user-agent");
+  const limit = await rateLimit(`co-decision:${ip}:${parsedSlug.data}`, 15, 60_000);
   if (!limit.allowed) {
     return NextResponse.json(
       { ok: false, error: "Too many attempts. Please wait a minute and try again." },
@@ -70,16 +79,37 @@ export async function POST(
     return NextResponse.json({ ok: false, error: "Could not load proposal." }, { status: 500 });
   }
 
-  if (!project || project.status === "draft") {
+  if (!project) {
     return NextResponse.json({ ok: false, error: "Proposal not found." }, { status: 404 });
   }
 
-  if (project.status !== "approved") {
-    return NextResponse.json(
-      { ok: false, error: "Change orders can only be decided on active, signed projects." },
-      { status: 409 },
-    );
+  const { data: existingOrder, error: orderError } = await admin
+    .from("change_orders")
+    .select("id, title, description, added_amount, added_days, status, requested_by")
+    .eq("id", parsedOrderId.data)
+    .eq("project_id", project.id)
+    .maybeSingle();
+
+  if (orderError) {
+    console.error("[portal:co-decision:order]", orderError);
+    return NextResponse.json({ ok: false, error: "Could not load change order." }, { status: 500 });
   }
+
+  const gate = canDecideChangeOrder(project.status, existingOrder);
+  if (!gate.ok) {
+    return NextResponse.json({ ok: false, error: gate.error }, { status: gate.status });
+  }
+
+  const documentHash = computeSha256Hex(
+    buildCanonicalChangeOrderSnapshot({
+      orderId: existingOrder!.id,
+      projectId: project.id,
+      title: existingOrder!.title,
+      description: existingOrder!.description,
+      addedAmount: existingOrder!.added_amount,
+      addedDays: existingOrder!.added_days,
+    }),
+  );
 
   const now = new Date().toISOString();
   const { data: updated, error: updateError } = await admin
@@ -110,9 +140,38 @@ export async function POST(
     );
   }
 
+  const eventType =
+    parsedBody.data.decision === "approved" ? "change_approved" : "change_rejected";
+
+  const signatureEvent = await recordAuditEvent(admin, {
+    projectId: project.id,
+    eventType,
+    actorName: parsedBody.data.signerName,
+    ip,
+    userAgent,
+    documentHash,
+    metadata: {
+      change_order_id: updated.id,
+      title: updated.title,
+      added_amount: Number(updated.added_amount),
+      added_days: updated.added_days,
+    },
+  });
+
+  after(async () => {
+    await notifyAgencyOwner(admin, project.id, {
+      type: eventType,
+      actorName: parsedBody.data.signerName,
+      changeOrderTitle: updated.title,
+      addedAmount: Number(updated.added_amount),
+      addedDays: updated.added_days,
+    });
+  });
+
   return NextResponse.json({
     ok: true,
     data: updated,
+    signatureEvent,
     message:
       parsedBody.data.decision === "approved"
         ? "Change order approved and added to contract total."

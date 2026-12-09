@@ -242,11 +242,30 @@ export function ProposalForm({
           return;
         }
 
-        toast.success(
-          targetStatus === "sent"
-            ? "Proposal saved and ready for client signature."
-            : "Proposal saved as draft.",
-        );
+        if (targetStatus === "sent") {
+          const slug = res.data?.publicSlug;
+          if (res.data?.emailSent) {
+            toast.success("Proposal emailed to client and portal link is live.");
+          } else if (slug) {
+            toast.success("Proposal saved and ready for client signature.", {
+              action: {
+                label: "Copy link",
+                onClick: async () => {
+                  try {
+                    await navigator.clipboard.writeText(`${window.location.origin}/p/${slug}`);
+                    toast.success("Client portal link copied to clipboard.");
+                  } catch {
+                    toast.error("Could not copy link automatically.");
+                  }
+                },
+              },
+            });
+          } else {
+            toast.success("Proposal saved and ready for client signature.");
+          }
+        } else {
+          toast.success("Proposal saved as draft.");
+        }
 
         if (mode === "create" && res.id) {
           router.push(`/dashboard/projects/${res.id}`);

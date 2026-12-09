@@ -161,15 +161,18 @@ function demoProjects(): SeedProject[] {
 
 /** Inserts the sample workspace for `userId`. Uses the service-role client. */
 export async function seedDemoWorkspace(admin: AdminClient, userId: string) {
-  const { error: profileError } = await admin
-    .from("profiles")
-    .update({
+  const { error: profileError } = await admin.from("profiles").upsert(
+    {
+      id: userId,
       full_name: "Alex Rivera",
       agency_name: "Northstar Studio",
       brand_color: "#4f46e5",
       currency: "USD",
-    })
-    .eq("id", userId);
+      plan_tier: "free",
+      is_demo: true,
+    },
+    { onConflict: "id" },
+  );
   if (profileError) throw new Error(`Demo profile update failed: ${profileError.message}`);
 
   for (const spec of demoProjects()) {
@@ -201,16 +204,6 @@ export async function seedDemoWorkspace(admin: AdminClient, userId: string) {
     const failed = children.find((r) => r.error);
     if (failed?.error) throw new Error(`Demo seed failed: ${failed.error.message}`);
   }
-}
-
-/** Seeds only when the demo user has no projects yet. */
-export async function ensureDemoWorkspace(admin: AdminClient, userId: string) {
-  const { count, error } = await admin
-    .from("projects")
-    .select("id", { count: "exact", head: true })
-    .eq("user_id", userId);
-  if (error) throw new Error(`Could not inspect demo workspace: ${error.message}`);
-  if ((count ?? 0) === 0) await seedDemoWorkspace(admin, userId);
 }
 
 /** Wipes and re-seeds the demo workspace (projects cascade to children). */

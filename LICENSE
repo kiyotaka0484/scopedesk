@@ -1,0 +1,25 @@
+ScopeDesk Commercial Single-Buyer License
+
+Copyright (c) 2026 ScopeDesk Authors
+
+Licensed to: [LICENSEE NAME / COMPANY]
+Purchase Date: [PURCHASE DATE]
+Order / Invoice Reference: [ORDER / INVOICE REFERENCE]
+
+1. Grant of License
+Subject to full payment and compliance with this agreement, the Licensor grants the Licensee a non-exclusive, perpetual, worldwide license to use, modify, rebrand, compile, and deploy ScopeDesk ("the Software") to build and operate unlimited commercial or internal SaaS applications owned by the Licensee (or a single organization represented by the Licensee).
+
+2. Permitted Uses
+- Modify source code, UI copy, branding, styling, database schema, and billing logic.
+- Deploy to production (Vercel, Docker, self-hosted Node.js, or similar) and charge end customers for subscriptions or services built on top of the Software.
+- Maintain private backups and private Git repositories accessible to the Licensee's team and contractors working exclusively on the Licensee's deployment.
+
+3. Restrictions
+- You MAY NOT redistribute, publish publicly, open-source, sublicense, lease, or resell the raw source code, boilerplate, starter template, or substantially unmodified derivative of the Software on any marketplace, Git repository, or template directory.
+- You MAY NOT share your license or source archive across multiple unrelated companies or buyers. Each organization or client entity deploying an independent SaaS product must hold its own license.
+
+4. Third-Party Components
+Open-source packages referenced in package.json (Next.js, React, Tailwind CSS, Supabase SDKs, Stripe SDK, Zod, Lucide, etc.) remain governed by their respective open-source licenses.
+
+5. Disclaimer of Warranty & Limitation of Liability
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE USE OF THE SOFTWARE.

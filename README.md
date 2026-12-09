@@ -1,214 +1,164 @@
 # ScopeDesk
 
-**ScopeDesk** is a B2B Micro-SaaS application for freelancers and boutique agencies: **Client Proposals, Scope-Creep Shield, Change-Order Billing, and a No-Login Client Approval Portal**.
+**ScopeDesk** is a production-ready B2B Micro-SaaS for freelancers and boutique agencies: **Client Proposals, Scope-Creep Shield, Audit-Grade Signatures, Change-Order Billing, and a No-Login Client Approval Portal**.
 
-Send structured proposals with explicit out-of-scope boundaries, lock the signed scope at the database level once the client approves, turn extra requests into priced change orders, export clean print/PDF scope records, and monetize workspaces with Free & Pro Stripe subscriptions.
+Send structured proposals with explicit out-of-scope boundaries, lock the signed scope at the database level once the client approves, compute a tamper-evident SHA-256 Signature Certificate, turn extra requests into priced change orders, export clean print/PDF scope records, and monetize workspaces with Free & Pro Stripe subscriptions.
+
+---
+
+## Buyer Quick Start in 5 Minutes
+
+Follow this checklist to go from zip/clone to a live running SaaS locally:
+
+- [ ] **1. Install dependencies**:
+  ```bash
+  npm install
+  ```
+- [ ] **2. Create a Supabase project & apply the database schema**:
+  - **One-file install (recommended for quick setup)**: Open Supabase **SQL Editor → New Query**, paste the entire contents of [`supabase/schema.sql`](supabase/schema.sql), and click **Run**.
+  - **Supabase CLI migrations (optional)**: Use [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) with `supabase db push`, and optionally run [`supabase/seed.sql`](supabase/seed.sql) after signing up a user.
+- [ ] **3. Configure Supabase Auth Redirect URLs**:
+  - In Supabase **Authentication → URL Configuration**, add `http://localhost:3000/auth/callback` (and `https://yourdomain.com/auth/callback` for production).
+- [ ] **4. Create `.env.local`**:
+  ```bash
+  cp .env.example .env.local
+  ```
+  Fill in `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and `NEXT_PUBLIC_APP_URL`.
+- [ ] **5. Start & verify**:
+  ```bash
+  npm run dev
+  ```
+  Open [http://localhost:3000](http://localhost:3000) and click **Try Demo** (or `/login` → **Enter Demo Workspace**) to launch an isolated, pre-seeded **Northstar Studio** sandbox immediately.
 
 ---
 
 ## Key Features
 
-- **Proposal Builder & Scope-Creep Shield (`/dashboard/projects/new` & `/dashboard/projects/[id]`)**
-  - Dynamic list builders for **In-Scope Deliverables**, **Explicit Exclusions (Out-of-Scope Shield)**, and **Payment Milestones** with auto-calculated proposal totals.
-  - Database-enforced scope lock (`supabase/schema.sql` triggers) prevents altering agreed deliverables, base pricing, or milestones after client sign-off.
+- **Proposal Builder & Scope-Creep Shield (`/dashboard/projects/new`, `/dashboard/projects/[id]`)**
+  - Dynamic builders for **In-Scope Deliverables**, **Explicit Exclusions (Out-of-Scope Shield)**, and **Payment Milestones** with auto-calculated contract totals.
+  - PostgreSQL triggers (`guard_project_integrity`, `guard_locked_scope`) enforce scope freeze at the database layer after client sign-off.
 - **AI Scope Drafter (`/api/ai/draft-scope`)**
-  - Paste any messy client email or Slack brief to generate structured deliverables, out-of-scope exclusions, and milestones.
-  - Supports **Google Gemini** (`AI_PROVIDER=GEMINI`) and **OpenAI** (`AI_PROVIDER=OPENAI`).
-  - Automatically runs in **Demo Template Mode** when `AI_API_KEY` is not configured, so evaluations and demos work out of the box.
+  - Paste any messy client email or Slack brief to generate structured deliverables, out-of-scope exclusions, and milestones via **Google Gemini** (`AI_PROVIDER=GEMINI`) or **OpenAI** (`AI_PROVIDER=OPENAI`).
+  - Automatically runs in deterministic **Demo Template Mode** (`lib/ai/fallback-drafter.ts`) when `AI_API_KEY` is omitted.
 - **Public Client Approval Portal (`/p/[slug]`)**
-  - Clean, agency-branded portal requiring no client account or password.
-  - One-click **Approve & Lock Scope** electronic signature (`approved_by_name`, `approved_at`, `locked_at`).
-  - **Change Order Workflow**: clients can approve/decline agency-quoted change orders or submit **Request Additional Work (Change Order)** requests; revised totals update immediately.
-  - **Print / Save as PDF** button with dedicated `@media print` styling.
-- **Agency Dashboard & Settings (`/dashboard`, `/dashboard/settings`)**
-  - Live KPI cards (Active Projects, Locked Scope Value, Pending Change Orders, Approved Projects).
-  - Search, status filter pills (`All`, `Draft`, `Sent`, `Approved`, `Completed`), portal link copy, and delete confirmation dialog.
-  - Responsive desktop header + mobile navigation drawer.
-  - Agency profile, default currency, and live-preview portal accent color picker.
+  - Zero-login, agency-branded portal (`robots: noindex`).
+  - One-click **Approve & Lock Scope** electronic signature computing a canonical JSON SHA-256 hash (`signed_document_hash`).
+  - **Audit Trail & Printable Signature Certificate**: deduplicated daily `viewed` events, **Activity & Audit Trail** timeline in the dashboard, and a printable **Signature Certificate** block with signer name, UTC timestamp, SHA-256 hash, and audit Event IDs.
+  - **Change Order Workflow**: clients approve/decline agency-quoted change orders or submit **Request Additional Work (Change Order)** requests; contract totals update immediately.
+- **Transactional Email & Production Hardening**
+  - Optional **Resend** email delivery (`RESEND_API_KEY`, `EMAIL_FROM`): emails clients on **Send to client** (with a one-click **Copy link** toast fallback when unconfigured) and notifies agency owners on client signatures and change-order activity.
+  - **Upstash Redis** distributed rate limiting (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`) with automatic in-memory fallback.
+  - Security headers (`Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Strict-Transport-Security`), Zod production env validation, `/api/health`, `sitemap.xml`, `robots.txt`, and generated `opengraph-image`.
 - **SaaS Monetization & Billing (`/dashboard/billing`)**
-  - **Free tier**: up to 3 active projects, 1 change order per project, default ScopeDesk Indigo branding.
-  - **Pro tier ($29/mo or $23/mo billed annually)**: unlimited active projects, unlimited change orders, custom agency brand colors.
-  - Includes `/api/stripe/checkout`, `/api/stripe/webhook`, and a **Demo Mode: Simulate Pro Upgrade** toggle when `STRIPE_SECRET_KEY` is absent.
-- **One-Click Demo Account (`/login`)**
-  - Provisions and signs into a pre-seeded **Northstar Studio** workspace (`3` realistic projects, deliverables, exclusions, milestones, and a pending change order) with a single click—plus a **Reset demo data** button in the header.
+  - **Free tier**: up to 3 active projects (enforced on create, reopen, and duplicate), 1 change order per project, default ScopeDesk Indigo branding.
+  - **Pro tier (\$29/mo or \$23/mo billed annually)**: unlimited active projects, unlimited change orders, custom portal branding.
+  - Idempotent `/api/stripe/webhook` (`stripe_events`), `past_due` grace-period warning banner, and `current_period_end` display.
+- **Isolated One-Click Demo Sandbox (`/login`)**
+  - Each visitor gets a fresh private sandbox (`profiles.is_demo = true`), per-IP rate limiting (5/hour), a 200-user cap, **Try the client view** button, **Reset demo data**, and daily cleanup via `/api/cron/cleanup-demo` (`vercel.json`).
 
 ---
 
-## Tech Stack
+## Screenshots
 
-- **Framework**: Next.js 16.5 (App Router, TypeScript, Turbopack, Cache Components)
-- **UI**: Tailwind CSS v4, shadcn/ui (`@base-ui/react`), Lucide React, Sonner toasts
-- **Database & Auth**: Supabase (PostgreSQL, Auth, Row Level Security, `SECURITY DEFINER` public RPC)
-- **Validation**: Zod v4
-- **Payments**: Stripe Checkout, Billing Portal & Webhooks (`stripe`)
-- **AI Drafting**: Gemini (`gemini-2.5-flash`) / OpenAI (`gpt-4o-mini`) + deterministic fallback parser
+Place screenshots in [`docs/screenshots/`](docs/screenshots/README.md) (`1440x900` PNG) to showcase the app in your marketplace listing:
 
----
-
-## Folder Structure
-
-```text
-app/
-  (auth)/
-    actions.ts              # Sign in, Sign up & One-Click Demo Server Actions
-    login/page.tsx          # Login page with One-Click Demo button
-    signup/page.tsx         # Account creation page
-  api/
-    ai/draft-scope/route.ts # AI Scope Drafter endpoint (Gemini / OpenAI / fallback)
-    portal/[slug]/          # Public client portal read, approve & change-order APIs
-    stripe/
-      checkout/route.ts     # Stripe Checkout & Billing Portal session creator
-      webhook/route.ts      # Stripe subscription webhook sync
-  auth/callback/route.ts    # Supabase Auth PKCE / OTP callback
-  dashboard/
-    actions.ts              # Authenticated CRUD, plan limits & demo simulation actions
-    billing/page.tsx        # Plan usage, Stripe Checkout & Demo Pro toggle
-    projects/new/page.tsx   # New proposal builder + AI Scope Drafter
-    projects/[id]/page.tsx  # Project tracking, editing & change orders
-    settings/page.tsx       # Agency profile, currency & branding settings
-    layout.tsx              # Protected workspace shell + mobile nav drawer
-    page.tsx                # KPI cards & searchable/filterable project list
-  p/[slug]/page.tsx         # Public Client Approval Portal
-  page.tsx                  # Marketing landing page with interactive preview & pricing
-components/
-  auth/                     # Login & signup forms + One-Click Demo button
-  billing/                  # Upgrade prompt modal & billing panel
-  dashboard/                # KPI list, mobile drawer, nav, settings & project controls
-  landing/                  # Interactive portal preview & pricing section
-  portal/                   # Client approval portal & @media print PDF layout
-  projects/                 # Proposal form & AI Scope Drafter modal
-  ui/                       # shadcn/ui primitives
-lib/
-  ai/fallback-drafter.ts    # Deterministic client-brief parser fallback
-  demo/                     # Demo account seeding & passwordless OTP provisioning
-  stripe/server.ts          # Server-only Stripe SDK helper
-  supabase/                 # Browser, server, admin & session proxy clients
-  env.ts                    # Typed environment variable helpers
-  plans.ts                  # Free vs Pro plan limits and helpers
-  validations.ts            # Zod validation schemas
-supabase/
-  schema.sql                # Complete PostgreSQL schema, triggers, RLS & public RPC
-types/
-  database.ts               # Typed Supabase tables, enums & functions
-  portal.ts                 # Public portal & API envelope types
-proxy.ts                    # Next.js 16 session refresh & /dashboard protection
-```
+- **Landing Page & Interactive Preview**: `docs/screenshots/01-landing.png` *(placeholder — capture `/`)*
+- **Agency Dashboard & Demo Sandbox**: `docs/screenshots/02-dashboard.png` *(placeholder — capture `/dashboard`)*
+- **Proposal Builder & AI Scope Drafter**: `docs/screenshots/03-proposal-builder.png` *(placeholder — capture `/dashboard/projects/new`)*
+- **Client Approval Portal & Signature Certificate**: `docs/screenshots/04-client-portal.png` *(placeholder — capture `/p/[slug]`)*
+- **Billing & Plan Management**: `docs/screenshots/05-billing.png` *(placeholder — capture `/dashboard/billing`)*
 
 ---
 
-## 5-Minute Setup Guide
+## Environment Variables
 
-### 1. Install dependencies
+| Variable | Required | Purpose | What breaks if omitted |
+| --- | --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | **Yes** | Supabase project URL | Production server fails fast on startup; app cannot reach database or auth |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | **Yes** | Supabase public/anon key | Production server fails fast on startup; login, signup, and `/p/[slug]` fail |
+| `SUPABASE_SERVICE_ROLE_KEY` | **Yes** (server) | Privileged key for client signatures, audit log, webhooks, and demo sandboxes | `/api/portal/[slug]/approve`, change-order portal routes, demo login, and Stripe webhook return `503` |
+| `NEXT_PUBLIC_APP_URL` | **Yes** (prod) | Canonical base URL for auth redirects, emails, `robots.txt`, and `sitemap.xml` | Defaults to `VERCEL_URL` or `http://localhost:3000`; email links and auth redirects may point to localhost |
+| `AUDIT_SALT` | Recommended | Server salt for SHA-256 hashing client IPs in `audit_events` | Falls back to a slice of `SUPABASE_SERVICE_ROLE_KEY` or dev salt |
+| `CRON_SECRET` | Prod Cron | Bearer secret authenticating `/api/cron/cleanup-demo` | Cleanup endpoint returns `503`; expired demo accounts are not purged automatically |
+| `ENABLE_DEMO_LOGIN` | Optional | Set `false` to hide the One-Click Demo button | Defaults to `true` (demo enabled) |
+| `AI_PROVIDER` | Optional | `OPENAI` or `GEMINI` for `/api/ai/draft-scope` | Defaults to `OPENAI` |
+| `AI_API_KEY` | Optional | API key for OpenAI or Gemini | Runs cleanly in deterministic Demo Template Mode (`fallback-drafter.ts`) |
+| `RESEND_API_KEY` | Optional | Resend API key for client/owner emails | `sendEmail()` returns `{ sent: false, reason: "not_configured" }`; UI shows **Copy link** toast fallback |
+| `EMAIL_FROM` | Optional | Verified sender address (e.g. `ScopeDesk <notifications@yourdomain.com>`) | Email delivery stays disabled (same fallback as above) |
+| `STRIPE_SECRET_KEY` | Optional | Stripe secret key for Checkout & Billing Portal | Real users cannot check out; `is_demo` sandboxes can use Demo Mode Pro simulation |
+| `STRIPE_WEBHOOK_SECRET` | Optional | Stripe webhook signing secret (`whsec_...`) | `/api/stripe/webhook` returns `503` until configured |
+| `STRIPE_PRO_PRICE_ID` / `STRIPE_PRO_ANNUAL_PRICE_ID` | Optional | Existing Stripe recurring Price IDs | Creates inline `$29/mo` and `$276/yr` subscription line items automatically |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Optional | Shared distributed rate limiter via Upstash Redis REST | Falls back to per-instance in-memory rate limiting (not shared across serverless instances or cold starts) |
+
+---
+
+## Database Setup Options
+
+1. **Single-file install (`supabase/schema.sql`)**: Copy and run [`supabase/schema.sql`](supabase/schema.sql) once in the Supabase SQL Editor. It is idempotent and creates all tables (`profiles`, `projects`, `scope_items`, `milestones`, `change_orders`, `audit_events`, `stripe_events`), enums, triggers, RLS policies, and `get_public_project`.
+2. **Supabase CLI migrations (`supabase/migrations/0001_init.sql` + `supabase/seed.sql`)**:
+   - [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) mirrors `schema.sql` for `supabase db push` / `supabase migration`.
+   - [`supabase/seed.sql`](supabase/seed.sql) optionally seeds 2 sample proposals into the first existing `public.profiles` workspace (or safely no-ops if no user exists yet).
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full RLS matrix, scope-lock trigger design, and Mermaid signing flow diagram.
+
+---
+
+## Testing, Quality Checks & CI
 
 ```bash
-npm install
+npm run check:schema # Verify supabase/schema.sql matches migrations/0001_init.sql
+npm run typecheck    # TypeScript strict check (tsc --noEmit)
+npm run lint         # ESLint (eslint-config-next)
+npm test             # Vitest unit tests (tests/unit/*.test.ts)
+npm run test:e2e     # Playwright E2E suite against `next start`
+npm run build        # Production Next.js build
 ```
 
-### 2. Create a Supabase project & apply the schema
-
-1. Create a new project in [Supabase](https://supabase.com/).
-2. Open **SQL Editor → New Query**, paste the entire contents of `supabase/schema.sql`, and run it.
-   - This creates `profiles`, `projects`, `scope_items`, `milestones`, `change_orders`, scope-lock triggers, RLS policies, and the `get_public_project` RPC.
-3. In **Project Settings → API**, copy:
-   - Project URL (`NEXT_PUBLIC_SUPABASE_URL`)
-   - Publishable / `anon` key (`NEXT_PUBLIC_SUPABASE_ANON_KEY`)
-   - `service_role` secret key (`SUPABASE_SERVICE_ROLE_KEY`)
-
-### 3. Configure `.env.local`
-
-Copy `.env.example` to `.env.local`:
-
-```bash
-cp .env.example .env.local
-```
-
-Fill in at minimum your Supabase credentials and app URL:
-
-```env
-NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-key
-SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
-NEXT_PUBLIC_APP_URL=http://localhost:3000
-```
-
-> **Auth URL configuration**: In Supabase **Authentication → URL Configuration**, add `http://localhost:3000/auth/callback` (and your production domain's `/auth/callback`) to **Redirect URLs**.
-
-### 4. Run locally
-
-```bash
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000). Click **Try Demo** (or go to `/login` and click **Enter Demo Workspace**) to launch the seeded demo immediately.
-
-### 5. Deploy to Vercel
-
-1. Push the repository to GitHub/GitLab/Bitbucket and import it into [Vercel](https://vercel.com/).
-2. Add all environment variables from `.env.local` to Vercel Project Settings (setting `NEXT_PUBLIC_APP_URL` to your production URL, e.g. `https://yourdomain.com`).
-3. Deploy!
+- **Rate limiting note**: In production with multiple serverless instances, configure `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. Without them, `lib/rate-limit.ts` uses an in-memory map per instance.
+- **Playwright E2E note**: Public landing and login specs run against `next start` with zero external dependencies. The full demo -> AI fallback -> client signature -> change order spec automatically skips when live test Supabase credentials are absent.
+- **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` on every push and pull request.
 
 ---
 
-## Enabling Live AI Scope Drafting
+## Troubleshooting
 
-By default (when `AI_API_KEY` is omitted or left as a placeholder), `/api/ai/draft-scope` runs in **Demo Template Mode** using `lib/ai/fallback-drafter.ts`.
-
-To enable live LLM generation:
-
-- **Google Gemini**:
-  ```env
-  AI_PROVIDER=GEMINI
-  AI_API_KEY=your-gemini-api-key
-  ```
-- **OpenAI**:
-  ```env
-  AI_PROVIDER=OPENAI
-  AI_API_KEY=sk-...
-  ```
-
----
-
-## Enabling Live Stripe Billing
-
-When `STRIPE_SECRET_KEY` is omitted or left as a placeholder, `/dashboard/billing` displays a **Demo Mode: Simulate Pro Upgrade** button so evaluators can test Free vs Pro limits immediately.
-
-To enable live Stripe Checkout and subscription webhooks:
-
-1. Add your Stripe keys to `.env.local` / Vercel:
-   ```env
-   STRIPE_SECRET_KEY=sk_live_... # or sk_test_...
-   STRIPE_WEBHOOK_SECRET=whsec_...
-   ```
-   *(Optional)* Set `STRIPE_PRO_PRICE_ID` and `STRIPE_PRO_ANNUAL_PRICE_ID` to use existing Stripe Price IDs; otherwise ScopeDesk creates inline `$29/month` and `$276/year` subscription line items automatically.
-2. In Stripe **Developers → Webhooks**, add an endpoint pointing to:
-   ```text
-   https://yourdomain.com/api/stripe/webhook
-   ```
-3. Subscribe to these events:
-   - `checkout.session.completed`
-   - `customer.subscription.created`
-   - `customer.subscription.updated`
-   - `customer.subscription.deleted`
-
-For local webhook testing with the Stripe CLI:
-
-```bash
-stripe listen --forward-to localhost:3000/api/stripe/webhook
-```
+- **Email confirmation link fails or redirects to `localhost`**
+  - Verify `NEXT_PUBLIC_APP_URL` matches your running origin (e.g. `http://localhost:3000` or `https://app.yourdomain.com`).
+  - Add `<YOUR_APP_URL>/auth/callback` to Supabase **Authentication → URL Configuration → Redirect URLs**.
+  - For rapid local testing without checking email, temporarily disable **Confirm email** in Supabase **Authentication → Providers → Email**.
+- **RLS or Scope-Lock trigger errors (`insufficient_privilege` / `This proposal is signed and locked`)**
+  - Ensure [`supabase/schema.sql`](supabase/schema.sql) was run completely so `handle_new_user`, `owns_project`, `get_public_project`, and column grants exist.
+  - Once a proposal is `approved` or `completed`, base deliverables, exclusions, and milestones are intentionally locked by `guard_project_integrity` and `guard_locked_scope`; use **Change Orders** instead of editing base scope.
+  - Client portal signing routes require `SUPABASE_SERVICE_ROLE_KEY` on the server (browser JWTs cannot directly set `locked_at`, `approved_at`, or `signed_document_hash`).
+- **Testing Stripe webhooks locally with the Stripe CLI**
+  1. Set `STRIPE_SECRET_KEY=sk_test_...` in `.env.local`.
+  2. Start forwarding webhooks:
+     ```bash
+     stripe listen --forward-to localhost:3000/api/stripe/webhook
+     ```
+  3. Copy the `whsec_...` secret printed by the Stripe CLI into `STRIPE_WEBHOOK_SECRET` in `.env.local` and restart `npm run dev`.
+  4. Trigger test events (`stripe trigger checkout.session.completed` or `stripe trigger invoice.payment_failed`) and inspect `public.stripe_events` and `public.profiles`.
 
 ---
 
-## One-Click Demo & Production Controls
+## How to Rebrand and Resell (Under Your Commercial License)
 
-- **How it works**: Clicking **Enter Demo Workspace** on `/login` invokes `demoSignInAction`, which creates (if needed) the demo user (`DEMO_USER_EMAIL`, default `demo@scopedesk.app`), seeds 3 realistic projects (`Brand Identity Refresh`, `Marketing Website Redesign`, `Mobile App MVP Discovery Sprint`) if none exist, and exchanges a server-minted single-use OTP token—no password is stored in client or server code.
-- **Disabling Demo Login in production**: Set `ENABLE_DEMO_LOGIN=false` in your production environment variables to hide the One-Click Demo card on `/login` and `/signup`.
+1. **License**: Review [`LICENSE`](LICENSE) and fill in your licensee details. You may rebrand, customize, deploy, and monetize ScopeDesk as your own commercial SaaS product.
+2. **Brand Name, Logo & Metadata**:
+   - Update [`components/brand/logo.tsx`](components/brand/logo.tsx) with your brand name and mark.
+   - Update titles, descriptions, and Open Graph copy in [`app/layout.tsx`](app/layout.tsx), [`app/opengraph-image.tsx`](app/opengraph-image.tsx), and [`app/page.tsx`](app/page.tsx).
+3. **Color Palette & Typography**:
+   - Edit the CSS custom properties (`--primary`, `--accent`, etc.) in [`app/globals.css`](app/globals.css) and `DEFAULT_BRAND_COLOR` in [`lib/plans.ts`](lib/plans.ts).
+4. **Plans & Pricing**:
+   - Adjust `FREE_MAX_ACTIVE_PROJECTS`, `FREE_MAX_CHANGE_ORDERS_PER_PROJECT`, `PRO_MONTHLY_PRICE_USD`, and `PRO_ANNUAL_MONTHLY_PRICE_USD` in [`lib/plans.ts`](lib/plans.ts), plus copy in [`components/landing/pricing-section.tsx`](components/landing/pricing-section.tsx) and [`components/billing/billing-panel.tsx`](components/billing/billing-panel.tsx).
+5. **Email Sender & Demo Mode**:
+   - Configure `RESEND_API_KEY` and `EMAIL_FROM` for your custom domain, and set `ENABLE_DEMO_LOGIN=false` if you want signup-only onboarding in production.
 
 ---
 
-## Verification Commands
+## Documentation & Policies
 
-```bash
-npx tsc --noEmit
-npm run lint
-npm run build
-```
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — System design, RLS table, scope-lock triggers, and Mermaid signing sequence diagram
+- [`CHANGELOG.md`](CHANGELOG.md) — Version history across Phases 1–7
+- [`SECURITY.md`](SECURITY.md) — Security architecture and vulnerability disclosure policy
+- [`LICENSE`](LICENSE) — Commercial single-buyer license

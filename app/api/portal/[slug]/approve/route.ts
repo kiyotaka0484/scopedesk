@@ -1,5 +1,12 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 
+import { recordAuditEvent } from "@/lib/audit";
+import {
+  buildCanonicalScopeSnapshot,
+  canApproveProposal,
+  computeSha256Hex,
+} from "@/lib/audit-helpers";
+import { notifyAgencyOwner } from "@/lib/email/notifications";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -18,7 +25,9 @@ export async function POST(
     return NextResponse.json({ ok: false, error: "Invalid proposal link." }, { status: 400 });
   }
 
-  const limit = rateLimit(`approve:${clientIp(request.headers)}:${parsedSlug.data}`, 10, 60_000);
+  const ip = clientIp(request.headers);
+  const userAgent = request.headers.get("user-agent");
+  const limit = await rateLimit(`approve:${ip}:${parsedSlug.data}`, 10, 60_000);
   if (!limit.allowed) {
     return NextResponse.json(
       { ok: false, error: "Too many attempts. Please wait a moment and try again." },
@@ -58,7 +67,7 @@ export async function POST(
 
   const { data: project, error: lookupError } = await admin
     .from("projects")
-    .select("id, status, locked_at")
+    .select("id, title, summary, total_amount, currency, status, locked_at")
     .eq("public_slug", parsedSlug.data)
     .maybeSingle();
 
@@ -67,16 +76,41 @@ export async function POST(
     return NextResponse.json({ ok: false, error: "Could not verify proposal." }, { status: 500 });
   }
 
-  if (!project || project.status === "draft") {
+  if (!project) {
     return NextResponse.json({ ok: false, error: "Proposal not found." }, { status: 404 });
   }
 
-  if (project.status !== "sent" || project.locked_at !== null) {
-    return NextResponse.json(
-      { ok: false, error: "This proposal has already been signed and locked." },
-      { status: 409 },
-    );
+  const gate = canApproveProposal(project.status, project.locked_at);
+  if (!gate.ok) {
+    return NextResponse.json({ ok: false, error: gate.error }, { status: gate.status });
   }
+
+  const [{ data: scopeItems, error: scopeError }, { data: milestones, error: milestonesError }] =
+    await Promise.all([
+      admin
+        .from("scope_items")
+        .select("title, description, type, sort_order")
+        .eq("project_id", project.id),
+      admin
+        .from("milestones")
+        .select("title, amount, due_date, sort_order")
+        .eq("project_id", project.id),
+    ]);
+
+  if (scopeError || milestonesError) {
+    console.error("[portal:approve:snapshot]", scopeError ?? milestonesError);
+    return NextResponse.json({ ok: false, error: "Could not verify proposal terms." }, { status: 500 });
+  }
+
+  const canonicalSnapshot = buildCanonicalScopeSnapshot({
+    title: project.title,
+    summary: project.summary,
+    totalAmount: project.total_amount,
+    currency: project.currency,
+    scopeItems: scopeItems ?? [],
+    milestones: milestones ?? [],
+  });
+  const documentHash = computeSha256Hex(canonicalSnapshot);
 
   const now = new Date().toISOString();
   const { data: updated, error: updateError } = await admin
@@ -86,11 +120,12 @@ export async function POST(
       approved_by_name: parsedBody.data.signerName,
       approved_at: now,
       locked_at: now,
+      signed_document_hash: documentHash,
     })
     .eq("id", project.id)
     .eq("status", "sent")
     .is("locked_at", null)
-    .select("id, status, approved_by_name, approved_at, locked_at")
+    .select("id, status, approved_by_name, approved_at, locked_at, signed_document_hash")
     .maybeSingle();
 
   if (updateError) {
@@ -105,9 +140,31 @@ export async function POST(
     );
   }
 
+  const signatureEvent = await recordAuditEvent(admin, {
+    projectId: project.id,
+    eventType: "approved",
+    actorName: parsedBody.data.signerName,
+    ip,
+    userAgent,
+    documentHash,
+    metadata: {
+      total_amount: project.total_amount,
+      currency: project.currency,
+    },
+  });
+
+  after(async () => {
+    await notifyAgencyOwner(admin, project.id, {
+      type: "approved",
+      actorName: parsedBody.data.signerName,
+      documentHash,
+    });
+  });
+
   return NextResponse.json({
     ok: true,
     data: updated,
+    signatureEvent,
     message: "Scope signed and locked.",
   });
 }

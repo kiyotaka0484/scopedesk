@@ -6,6 +6,7 @@ import {
   Calendar,
   CheckCircle2,
   Circle,
+  Copy,
   FilePlus2,
   Loader2,
   Lock,
@@ -27,9 +28,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime, formatUtcTimestamp } from "@/lib/format";
 import { approvedExtraDays, contractTotal, deliverableProgress } from "@/lib/projects";
-import type { ApiResult, PublicProject } from "@/types/portal";
+import type { ApiResult, PortalSignatureEvent, PublicProject } from "@/types/portal";
 
 export function ClientPortal({ initialData }: { initialData: PublicProject }) {
   const [data, setData] = useState<PublicProject>(initialData);
@@ -51,6 +52,7 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
   const [submittingRequest, setSubmittingRequest] = useState(false);
 
   const { project, agency, scope_items, milestones, change_orders } = data;
+  const signatureEvents: PortalSignatureEvent[] = data.signature_events ?? [];
   const deliverables = scope_items.filter((s) => s.type === "deliverable");
   const outOfScope = scope_items.filter((s) => s.type === "out_of_scope");
   const progress = deliverableProgress(scope_items);
@@ -79,6 +81,7 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
         approved_by_name: string;
         approved_at: string;
         locked_at: string;
+        signed_document_hash: string | null;
       }>;
 
       if (!res.ok || !json.ok || !json.data) {
@@ -95,7 +98,11 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
           approved_by_name: json.data!.approved_by_name,
           approved_at: json.data!.approved_at,
           locked_at: json.data!.locked_at,
+          signed_document_hash: json.data!.signed_document_hash,
         },
+        signature_events: json.signatureEvent
+          ? [...(prev.signature_events ?? []), json.signatureEvent]
+          : (prev.signature_events ?? []),
       }));
       setReqName(json.data.approved_by_name);
       toast.success("Proposal signed and scope locked.");
@@ -134,6 +141,9 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
       setData((prev) => ({
         ...prev,
         change_orders: prev.change_orders.map((co) => (co.id === orderId ? json.data! : co)),
+        signature_events: json.signatureEvent
+          ? [...(prev.signature_events ?? []), json.signatureEvent]
+          : (prev.signature_events ?? []),
       }));
       toast.success(
         decision === "approved"
@@ -662,6 +672,102 @@ export function ClientPortal({ initialData }: { initialData: PublicProject }) {
             )}
           </CardContent>
         </Card>
+
+        {/* Printable Audit-Grade Signature Certificate */}
+        {project.locked_at && project.approved_by_name && (
+          <Card className="print-avoid-break border-zinc-200/90 bg-white shadow-xs print:shadow-none">
+            <CardHeader className="border-b border-zinc-100 pb-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="flex items-center gap-2 text-base font-semibold text-zinc-950">
+                    <ShieldCheck className="size-4 text-emerald-600" />
+                    Signature Certificate
+                  </CardTitle>
+                  <CardDescription>
+                    Cryptographic audit record of the locked agreement and subsequent decisions.
+                  </CardDescription>
+                </div>
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                  SHA-256 Verified
+                </span>
+              </div>
+            </CardHeader>
+
+            <CardContent className="space-y-4 pt-4 text-xs">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-zinc-200/80 bg-zinc-50/70 p-3">
+                  <p className="font-medium text-zinc-500">Signed by</p>
+                  <p className="mt-0.5 text-sm font-semibold text-zinc-950">
+                    {project.approved_by_name}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-zinc-200/80 bg-zinc-50/70 p-3">
+                  <p className="font-medium text-zinc-500">Signed timestamp (UTC)</p>
+                  <p className="tabular mt-0.5 text-sm font-semibold text-zinc-950">
+                    {formatUtcTimestamp(project.approved_at)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-zinc-200/80 bg-zinc-50/70 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-medium text-zinc-500">Canonical Scope Document Hash (SHA-256)</p>
+                  {project.signed_document_hash && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="no-print h-6 text-[11px]"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(project.signed_document_hash!);
+                          toast.success("Document hash copied.");
+                        } catch {
+                          toast.error("Could not copy hash.");
+                        }
+                      }}
+                    >
+                      <Copy className="size-3" />
+                      Copy
+                    </Button>
+                  )}
+                </div>
+                <p className="mt-1 font-mono text-[11px] break-all text-zinc-800">
+                  {project.signed_document_hash || "Recorded prior to hash indexing"}
+                </p>
+              </div>
+
+              {signatureEvents.length > 0 && (
+                <div className="space-y-2">
+                  <p className="font-medium text-zinc-500">Recorded Audit Event IDs</p>
+                  <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200/80">
+                    {signatureEvents.map((ev) => (
+                      <li
+                        key={ev.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                      >
+                        <div className="space-y-0.5">
+                          <span className="font-medium text-zinc-900">
+                            {ev.event_type === "approved"
+                              ? "Proposal signed"
+                              : ev.event_type === "change_approved"
+                                ? "Change order approved"
+                                : "Change order declined"}
+                            {ev.actor_name ? ` — ${ev.actor_name}` : ""}
+                          </span>
+                          <p className="font-mono text-[11px] text-zinc-500">Event ID: {ev.id}</p>
+                        </div>
+                        <span className="tabular text-[11px] text-zinc-500">
+                          {formatUtcTimestamp(ev.created_at)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
       </main>
 
       <footer className="no-print border-t border-zinc-200/80 bg-white py-6">

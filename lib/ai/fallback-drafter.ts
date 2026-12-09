@@ -23,8 +23,12 @@ function extractBudget(brief: string): number | null {
 
 function extractClientName(brief: string): string {
   const explicit =
-    brief.match(/(?:client|company|for|brand|studio)\s*[:\-]\s*([A-Z][A-Za-z0-9&.' -]{2,40})/m) ??
-    brief.match(/\b(?:we(?:'re| are)|i(?:'m| am)\s+(?:with|at|from))\s+([A-Z][A-Za-z0-9&.' -]{2,36})/i) ??
+    brief.match(
+      /(?:[Cc]lient|[Cc]ompany|[Ff]or|[Bb]rand|[Ss]tudio)\s*[:\-]\s*([A-Z][A-Za-z0-9&.' -]{2,40})/m,
+    ) ??
+    brief.match(
+      /\b(?:we(?:'re| are)|i(?:'m| am))\s+(?:(?:with|at|from)\s+)?([A-Z][A-Za-z0-9&.' -]{2,36}?)(?=\s+(?:looking|needing|need|want|to|for|about|on|and)\b|[.,;\n]|$)/i,
+    ) ??
     brief.match(/(?:best|thanks|regards|cheers),?\s*\n+\s*([A-Z][A-Za-z.' -]{2,36})/i);
 
   if (explicit?.[1]) {
