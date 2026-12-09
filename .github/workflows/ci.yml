@@ -30,6 +30,9 @@ jobs:
       - name: Check schema sync
         run: npm run check:schema
 
+      - name: Check archive hygiene
+        run: npm run check:hygiene
+
       - name: Typecheck
         run: npm run typecheck
 

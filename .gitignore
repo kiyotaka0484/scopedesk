@@ -21,10 +21,14 @@
 
 # production
 /build
+/dist
+*.zip
+*.sha256
 
 # misc
 .DS_Store
 *.pem
+*.key
 
 # debug
 npm-debug.log*

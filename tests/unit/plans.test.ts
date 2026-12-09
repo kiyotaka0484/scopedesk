@@ -4,6 +4,7 @@ import {
   canAddOrQuoteChangeOrder,
   canCreateActiveProject,
   canCreateChangeOrder,
+  canUseBrandColor,
   countCountedChangeOrders,
   DEFAULT_BRAND_COLOR,
   FREE_MAX_ACTIVE_PROJECTS,
@@ -81,6 +82,16 @@ describe("plans", () => {
       expect(item.toLowerCase()).not.toContain("legally");
       expect(item.toLowerCase()).not.toContain("binding");
     }
+  });
+
+  it("enforces Pro custom portal brand color while allowing Free default or unchanged color", () => {
+    expect(canUseBrandColor("pro", DEFAULT_BRAND_COLOR, "#0ea5e9")).toBe(true);
+    expect(canUseBrandColor("free", DEFAULT_BRAND_COLOR, DEFAULT_BRAND_COLOR)).toBe(true);
+    expect(canUseBrandColor("free", DEFAULT_BRAND_COLOR, "#4F46E5")).toBe(true);
+    expect(canUseBrandColor("free", DEFAULT_BRAND_COLOR, "#0ea5e9")).toBe(false);
+    // Downgraded Free workspace retaining its existing color without modifying it is allowed
+    expect(canUseBrandColor("free", "#0ea5e9", "#0ea5e9")).toBe(true);
+    expect(canUseBrandColor("free", "#0ea5e9", "#ec4899")).toBe(false);
   });
 
   it("ships 3 valid starter templates (Website, Branding, App MVP) with balanced milestones", () => {

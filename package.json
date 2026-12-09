@@ -1,6 +1,6 @@
 {
   "name": "scopedesk",
-  "version": "0.1.0",
+  "version": "1.6.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -11,7 +11,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "check:schema": "node scripts/check-schema.mjs"
+    "check:schema": "node scripts/check-schema.mjs",
+    "check:hygiene": "node scripts/check-archive-hygiene.mjs",
+    "package:zip": "node scripts/package-zip.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

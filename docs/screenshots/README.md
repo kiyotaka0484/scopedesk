@@ -1,11 +1,13 @@
-# Screenshot Slots
+# Product Screenshots
 
-Add your own product screenshots here before listing or deploying ScopeDesk. Recommended capture size: `1440x900` (PNG).
+Included `1440×900` PNG screenshots captured from a live ScopeDesk deployment and embedded in the root [`README.md`](../../README.md):
 
-Expected filenames referenced in the root `README.md`:
+- [`01-landing.png`](01-landing.png) — Marketing homepage and interactive proposal preview (`/`)
+- [`02-dashboard.png`](02-dashboard.png) — Agency dashboard KPI strip, isolated demo sandbox banner, and project list (`/dashboard`)
+- [`03-proposal-builder.png`](03-proposal-builder.png) — Proposal builder with starter templates, Out-of-Scope Shield, and AI Scope Drafter (`/dashboard/projects/new`)
+- [`04-client-portal.png`](04-client-portal.png) — Signed & locked Client Approval Portal with Included Deliverables, Out-of-Scope Shield, and Print/PDF export (`/p/[slug]`)
+- [`05-billing.png`](05-billing.png) — Billing & subscription page with Free/Pro usage meters and plan comparison (`/dashboard/billing`)
 
-- `01-landing.png` — Marketing homepage and interactive proposal preview (`/`)
-- `02-dashboard.png` — Agency dashboard KPI strip, demo sandbox banner, and project list (`/dashboard`)
-- `03-proposal-builder.png` — Proposal builder with Out-of-Scope Shield and AI Scope Drafter (`/dashboard/projects/new`)
-- `04-client-portal.png` — Client approval portal with signature card and Signature Certificate (`/p/[slug]`)
-- `05-billing.png` — Billing & subscription page with Free/Pro comparison (`/dashboard/billing`)
+## Re-capturing After Rebranding
+
+After customizing your brand name, palette, or copy, replace the five PNG files above at `1440×900` resolution so your README and marketplace listing stay up to date.

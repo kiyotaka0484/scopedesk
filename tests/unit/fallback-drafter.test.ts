@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  build403030Milestones,
   classifyProjectIntent,
   draftScopeFallback,
   extractBudget,
+  extractClientName,
   extractCounts,
   extractDeadline,
+  mergeExclusions,
   parseBriefSignals,
 } from "@/lib/ai/fallback-drafter";
 import { roundCurrency } from "@/lib/projects";
@@ -199,5 +202,39 @@ describe("draftScopeFallback — deterministic intent classifier & extractor", (
       expect(item.description.toLowerCase()).not.toContain("friday afternoon");
     }
     expect(aiDraftOutputSchema.safeParse(draft).success).toBe(true);
+  });
+
+  it("extracts client names from sign-offs and ignores generic topic words", () => {
+    expect(extractClientName("Website redesign needed ASAP.\n\nThanks,\nDr. Nadia Rahman")).toBe(
+      "Dr. Nadia Rahman",
+    );
+    expect(extractClientName("Budget for Website around $10k")).toBe("Prospective Client");
+    expect(extractBudget("Budget is BDT 1.2 crore for enterprise portal")).toBe(12_000_000);
+  });
+
+  it("deduplicates merged exclusions and preserves exact 40/30/30 milestone sums with odd cents", () => {
+    const merged = mergeExclusions(
+      [
+        {
+          id: "paid_ads",
+          pattern: /ads/i,
+          title: "Paid advertising & media buying",
+          description: "From brief",
+        },
+      ],
+      [
+        {
+          title: "Paid advertising & ongoing marketing retainers",
+          description: "Duplicate prefix should be skipped",
+        },
+        { title: "Ongoing maintenance", description: "Kept" },
+      ],
+    );
+    expect(merged).toHaveLength(2);
+    expect(merged[0]?.description).toBe("From brief");
+
+    const schedule = build403030Milestones(1000.01, null, FIXED_NOW);
+    expect(schedule).toHaveLength(3);
+    expect(roundCurrency(schedule.reduce((s, m) => s + m.amount, 0))).toBe(1000.01);
   });
 });

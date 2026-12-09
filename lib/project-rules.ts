@@ -236,3 +236,53 @@ export function formatAuditEventForTimeline(event: {
     verificationNote,
   };
 }
+
+/**
+ * Maps PostgreSQL error codes returned when updating a milestone status to a
+ * safe, specific user-facing message without leaking schema internals.
+ */
+export function mapMilestoneDbError(error: { code?: string | null }): string {
+  if (error.code === "42501") {
+    return "This milestone could not be updated because the proposal scope is locked.";
+  }
+  if (error.code === "23514") {
+    return "That milestone status is not allowed for the current proposal state.";
+  }
+  if (error.code === "42703" || error.code === "42883") {
+    return "Database trigger configuration is out of date. Please apply the latest schema.";
+  }
+  return "Could not update milestone status. Please refresh and try again.";
+}
+
+/**
+ * Validates that a change order targeted for "Revise and re-send" exists, is in
+ * `rejected` status, and does not already have an active (non-rejected) revision.
+ */
+export function validateChangeOrderRevisionTarget(
+  orders: ReadonlyArray<{
+    id: string;
+    status: "pending" | "approved" | "rejected";
+    supersedes_id?: string | null;
+  }>,
+  supersedesId: string,
+): StateRuleResult {
+  const declined = orders.find((o) => o.id === supersedesId);
+  if (!declined || declined.status !== "rejected") {
+    return {
+      ok: false,
+      error: "Only declined change orders can be revised and re-sent.",
+    };
+  }
+
+  const alreadySuperseded = orders.some(
+    (o) => o.supersedes_id === supersedesId && o.status !== "rejected",
+  );
+  if (alreadySuperseded) {
+    return {
+      ok: false,
+      error: "This declined change order already has an active revised quote.",
+    };
+  }
+
+  return { ok: true };
+}

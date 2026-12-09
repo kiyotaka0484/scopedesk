@@ -1,171 +1,215 @@
 # ScopeDesk
 
-**ScopeDesk** is a production-ready B2B Micro-SaaS for freelancers and boutique agencies: **Client Proposals, Scope-Creep Shield, Audit-Grade Signatures, Change-Order Billing, and a No-Login Client Approval Portal**.
+**ScopeDesk** (`v1.6.0`) is a commercial-ready B2B Micro-SaaS for freelancers and boutique agencies: **Client Proposals, Scope-Creep Shield, Tamper-Evident Signatures, Paid Change Orders, and a No-Login Client Approval Portal**.
 
-Send structured proposals with explicit out-of-scope boundaries, lock the signed scope at the database level once the client approves, compute a tamper-evident SHA-256 Signature Certificate, turn extra requests into priced change orders, export clean print/PDF scope records, and monetize workspaces with Free & Pro Stripe subscriptions.
+Send structured proposals with explicit out-of-scope exclusions, lock signed terms at the PostgreSQL trigger layer once the client approves, compute a canonical JSON SHA-256 Signature Certificate, convert mid-project extras into priced change orders that atomically update milestones, export clean print/PDF scope records, and monetize workspaces with Free & Pro Stripe subscriptions.
 
----
-
-## Buyer Quick Start in 5 Minutes
-
-Follow this checklist to go from zip/clone to a live running SaaS locally:
-
-- [ ] **1. Install dependencies**:
-  ```bash
-  npm install
-  ```
-- [ ] **2. Create a Supabase project & apply the database schema**:
-  - **One-file install (recommended for quick setup)**: Open Supabase **SQL Editor → New Query**, paste the entire contents of [`supabase/schema.sql`](supabase/schema.sql), and click **Run**.
-  - **Supabase CLI migrations (optional)**: Use [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) with `supabase db push`, and optionally run [`supabase/seed.sql`](supabase/seed.sql) after signing up a user.
-- [ ] **3. Configure Supabase Auth Redirect URLs**:
-  - In Supabase **Authentication → URL Configuration**, add `http://localhost:3000/auth/callback` (and `https://yourdomain.com/auth/callback` for production).
-- [ ] **4. Create `.env.local`**:
-  ```bash
-  cp .env.example .env.local
-  ```
-  Fill in `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and `NEXT_PUBLIC_APP_URL`.
-- [ ] **5. Start & verify**:
-  ```bash
-  npm run dev
-  ```
-  Open [http://localhost:3000](http://localhost:3000) and click **Try Demo** (or `/login` → **Enter Demo Workspace**) to launch an isolated, pre-seeded **Northstar Studio** sandbox immediately.
-
----
-
-## Key Features
-
-- **Proposal Builder & Scope-Creep Shield (`/dashboard/projects/new`, `/dashboard/projects/[id]`)**
-  - Dynamic builders for **In-Scope Deliverables**, **Explicit Exclusions (Out-of-Scope Shield)**, and **Payment Milestones** with auto-calculated contract totals.
-  - PostgreSQL triggers (`guard_project_integrity`, `guard_locked_scope_items`, `guard_locked_milestones`) enforce scope freeze at the database layer after client sign-off while still allowing deliverable completion and milestone payment status updates.
-- **AI Scope Drafter (`/api/ai/draft-scope`)**
-  - Paste any messy client email or Slack brief to generate structured deliverables, out-of-scope exclusions, and milestones via **Google Gemini** (`AI_PROVIDER=GEMINI`) or **OpenAI** (`AI_PROVIDER=OPENAI`).
-  - Automatically falls back to the deterministic smart template engine (`lib/ai/fallback-drafter.ts`) when `AI_API_KEY` is omitted.
-- **Public Client Approval Portal (`/p/[slug]`)**
-  - Zero-login, agency-branded portal (`robots: noindex`).
-  - One-click **Approve & Lock Scope** electronic signature computing a canonical JSON SHA-256 hash (`signed_document_hash`).
-  - **Audit Trail & Printable Signature Certificate**: deduplicated daily `viewed` events, **Activity & Audit Trail** timeline in the dashboard, and a printable **Signature Certificate** block with signer name, UTC timestamp, SHA-256 hash, and audit Event IDs.
-  - **Change Order Workflow**: clients approve/decline agency-quoted change orders or submit **Request Additional Work (Change Order)** requests; contract totals update immediately.
-- **Transactional Email & Production Hardening**
-  - Optional **Resend** email delivery (`RESEND_API_KEY`, `EMAIL_FROM`): emails clients on **Send to client** (with a one-click **Copy link** toast fallback when unconfigured) and notifies agency owners on client signatures and change-order activity.
-  - **Upstash Redis** distributed rate limiting (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`) with automatic in-memory fallback.
-  - Security headers (`Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Strict-Transport-Security`), Zod production env validation, `/api/health`, `sitemap.xml`, `robots.txt`, and generated `opengraph-image`.
-- **SaaS Monetization & Billing (`/dashboard/billing`)**
-  - **Free tier**: up to 3 active projects (enforced on create, reopen, and duplicate), 1 non-declined change order per project (declined orders don't count and clients can always submit requests; Pro unlocks quoting unlimited), default ScopeDesk Indigo branding.
-  - **Pro tier (\$29/mo or \$23/mo billed annually)**: unlimited active projects, unlimited change orders, custom portal branding.
-  - Idempotent `/api/stripe/webhook` (`stripe_events`), `past_due` grace-period warning banner, and `current_period_end` display.
-- **Isolated One-Click Demo Sandbox (`/login`)**
-  - Each visitor gets a fresh private sandbox (`profiles.is_demo = true`), per-IP rate limiting (5/hour), a 200-user cap, **Try the client view** button, **Reset demo data**, and daily cleanup via `/api/cron/cleanup-demo` (`vercel.json`).
+> **Complete deployment guide:** See **[`HowToSetup.md`](HowToSetup.md)** for full step-by-step installation instructions across **VPS (systemd + Nginx)**, **Docker / Docker Compose**, and **Vercel**, plus Supabase setup, security/RLS documentation, and live demo reviewer walkthroughs.
 
 ---
 
 ## Screenshots
 
-Place screenshots in [`docs/screenshots/`](docs/screenshots/README.md) (`1440x900` PNG) to showcase the app in your marketplace listing:
+### Landing Page & Interactive Preview (`/`)
+![ScopeDesk Landing Page and Interactive Preview](docs/screenshots/01-landing.png)
 
-- **Landing Page & Interactive Preview**: `docs/screenshots/01-landing.png` *(placeholder — capture `/`)*
-- **Agency Dashboard & Demo Sandbox**: `docs/screenshots/02-dashboard.png` *(placeholder — capture `/dashboard`)*
-- **Proposal Builder & AI Scope Drafter**: `docs/screenshots/03-proposal-builder.png` *(placeholder — capture `/dashboard/projects/new`)*
-- **Client Approval Portal & Signature Certificate**: `docs/screenshots/04-client-portal.png` *(placeholder — capture `/p/[slug]`)*
-- **Billing & Plan Management**: `docs/screenshots/05-billing.png` *(placeholder — capture `/dashboard/billing`)*
+### Agency Dashboard & Isolated Demo Sandbox (`/dashboard`)
+![ScopeDesk Agency Dashboard](docs/screenshots/02-dashboard.png)
+
+### Proposal Builder, Starter Templates & AI Scope Drafter (`/dashboard/projects/new`)
+![ScopeDesk Proposal Builder](docs/screenshots/03-proposal-builder.png)
+
+### No-Login Client Approval Portal (`/p/[slug]`)
+![ScopeDesk Client Approval Portal](docs/screenshots/04-client-portal.png)
+
+### Billing, Plan Limits & Subscription Management (`/dashboard/billing`)
+![ScopeDesk Billing and Subscription Management](docs/screenshots/05-billing.png)
 
 ---
 
-## Environment Variables
+## Technology Stack
 
-| Variable | Required | Purpose | What breaks if omitted |
-| --- | --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | **Yes** | Supabase project URL | Production server fails fast on startup; app cannot reach database or auth |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | **Yes** | Supabase public/anon key | Production server fails fast on startup; login, signup, and `/p/[slug]` fail |
-| `SUPABASE_SERVICE_ROLE_KEY` | **Yes** (server) | Privileged key for client signatures, audit log, webhooks, and demo sandboxes | `/api/portal/[slug]/approve`, change-order portal routes, demo login, and Stripe webhook return `503` |
-| `NEXT_PUBLIC_APP_URL` | **Yes** (prod) | Canonical base URL for auth redirects, emails, `robots.txt`, and `sitemap.xml` | Defaults to `VERCEL_URL` or `http://localhost:3000`; email links and auth redirects may point to localhost |
-| `NEXT_PUBLIC_COMPANY_NAME` | Recommended | Legal operator / company name shown on `/privacy`, `/terms`, `/contact`, footer, and emails | Renders a neutral fallback (`ScopeDesk` / `"the operator of this site"`) — never bracket placeholders |
-| `NEXT_PUBLIC_SUPPORT_EMAIL` | Recommended | Public support & legal contact address shown on `/privacy`, `/terms`, and `/contact` | Direct email link is omitted and users are directed to the `/contact` form |
-| `NEXT_PUBLIC_LEGAL_JURISDICTION` | Recommended | Governing jurisdiction rendered in `/terms` | Renders neutral `"applicable local law"` wording instead of placeholders |
-| `AUDIT_SALT` | Recommended | Server salt for SHA-256 hashing client IPs in `audit_events` | Falls back to a slice of `SUPABASE_SERVICE_ROLE_KEY` or dev salt |
-| `CRON_SECRET` | Prod Cron | Bearer secret authenticating `/api/cron/cleanup-demo` | Cleanup endpoint returns `503`; expired demo accounts are not purged automatically |
-| `ENABLE_DEMO_LOGIN` | Optional | Set `false` to hide the One-Click Demo button | Defaults to `true` (demo enabled) |
-| `AI_PROVIDER` | Optional | `OPENAI` or `GEMINI` for `/api/ai/draft-scope` | Defaults to `OPENAI` |
-| `AI_API_KEY` | Optional | API key for OpenAI or Gemini | Uses the deterministic smart template drafter (`fallback-drafter.ts`) |
-| `RESEND_API_KEY` | Optional | Resend API key for client/owner emails and `/contact` alerts | `sendEmail()` returns `{ sent: false, reason: "not_configured" }`; UI shows **Copy link** toast fallback |
-| `EMAIL_FROM` | Optional | Verified sender address (e.g. `ScopeDesk <notifications@yourdomain.com>`) | Email delivery stays disabled (same fallback as above) |
-| `CONTACT_EMAIL` | Optional | Support inbox receiving `/contact` form submissions | Falls back to `EMAIL_FROM` when Resend is configured; messages are always stored in `contact_messages` |
-| `STRIPE_SECRET_KEY` | Optional | Stripe secret key for Checkout & Billing Portal | Normal workspaces show a neutral "Billing is not enabled on this deployment" notice; `is_demo` sandboxes can use the **Demo only** Pro upgrade simulation |
-| `STRIPE_WEBHOOK_SECRET` | Optional | Stripe webhook signing secret (`whsec_...`) | `/api/stripe/webhook` returns `503` until configured |
-| `STRIPE_PRO_PRICE_ID` / `STRIPE_PRO_ANNUAL_PRICE_ID` | Optional | Existing Stripe recurring Price IDs | Creates inline `$29/mo` and `$276/yr` subscription line items automatically |
-| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Optional | Shared distributed rate limiter via Upstash Redis REST | Falls back to per-instance in-memory rate limiting (not shared across serverless instances or cold starts) |
+| Layer | Technology |
+| --- | --- |
+| **Framework** | Next.js `16.5.1` (App Router, Turbopack, `cacheComponents: true`, `partialPrefetching: true`, `proxy.ts`) |
+| **UI & Styling** | React `19.3.1`, TypeScript `5`, Tailwind CSS `4.3.3`, Base UI (`@base-ui/react`), shadcn primitives, `lucide-react`, `sonner`, `geist` |
+| **Database & Auth** | Supabase PostgreSQL + Supabase Auth (`@supabase/ssr`, `@supabase/supabase-js`) with Row Level Security & PL/pgSQL scope-lock triggers |
+| **Validation & Security** | Zod `4.6.7`, runtime CSP (`proxy.ts` + `lib/security/csp.ts`), static security headers (`next.config.ts`), SHA-256 canonical document hashing |
+| **Billing (Optional)** | Stripe `23.3.0` (Checkout, Customer Portal, idempotent webhook sync via `stripe_events`, `past_due` grace handling) |
+| **AI Drafting (Optional)** | OpenAI (`gpt-4o-mini`) or Google Gemini (`gemini-2.5-flash`) with deterministic fallback drafter (`lib/ai/fallback-drafter.ts`) |
+| **Email & Rate Limiting (Optional)** | Resend transactional emails (`lib/email/`), Upstash Redis REST distributed rate limiter (`lib/rate-limit.ts`) with in-memory fallback |
+| **Testing & Containers** | Vitest `5.1.2`, Playwright `1.65.2`, ESLint `10` (`eslint-config-next`), GitHub Actions CI, multi-stage `Dockerfile` & `docker-compose.yml` |
+
+---
+
+## Implemented Features
+
+- **Proposal Builder & Scope-Creep Shield (`/dashboard/projects/new`, `/dashboard/projects/[id]`)**
+  - Dynamic builders for **In-Scope Deliverables**, **Explicit Exclusions (Out-of-Scope Shield)**, and **Payment Milestones**, plus 3 built-in starter templates (**Website**, **Branding**, **App MVP**).
+  - Non-destructive reconciliation on edit (`lib/proposal-reconcile.ts`) preserves completed deliverables and paid milestones while blocking accidental removal of paid milestones.
+  - Confirmation guards for sending proposals, saving/sending `$0` proposals, and completing projects with incomplete deliverables or unpaid balances; unsaved-changes protection on proposal and settings forms.
+  - Database-layer scope freeze (`guard_project_integrity`, `guard_locked_scope_items`, `guard_locked_milestones`) locks base scope and pricing once signed while still allowing deliverable check-offs and milestone payment tracking. Completed projects are enforced read-only (with controlled reopening).
+- **AI Scope Drafter (`/api/ai/draft-scope`)**
+  - Paste a client brief or email to generate structured deliverables, out-of-scope items, and balanced milestones using **OpenAI** (`AI_PROVIDER=OPENAI`) or **Google Gemini** (`AI_PROVIDER=GEMINI`).
+  - Automatically falls back to the deterministic keyword/intent/budget/page-count template engine (`lib/ai/fallback-drafter.ts`) when `AI_API_KEY` is omitted.
+- **No-Login Client Approval Portal (`/p/[slug]`)**
+  - Agency-branded, `robots: noindex` portal served through a read-only `SECURITY DEFINER` RPC (`get_public_project`) with zero direct `anon` table grants.
+  - Explicit e-signature consent (unchecked checkbox + empty signer name input by default) computes a canonical JSON SHA-256 hash stored in `projects.signed_document_hash` and `audit_events`.
+  - Clean Print/PDF view including a **Signature Certificate** block (signer name, UTC timestamp, SHA-256 document hash, and audit Event IDs).
+- **Paid Change Orders & Decline Revision Flow**
+  - Agencies can quote new change orders or price incoming client requests submitted from the portal.
+  - Approving a change order executes `decide_change_order_atomic` (PostgreSQL transaction with `FOR UPDATE` row locking) to approve the order and create a matching `"Change order: <title>"` pending milestone atomically.
+  - Declined change orders stay in history and support **Revise and re-send** (`supersedes_id`) to issue an updated quote without losing the prior record.
+- **Audit Trail & Responsive Dashboard UX**
+  - Immutable server-written `audit_events` covering 11 event types (`sent`, `viewed`, `approved`, `completed`, `project_reopened`, `milestone_paid`, `milestone_status_changed`, `change_requested`, `change_quoted`, `change_approved`, `change_rejected`) with salted IP hashes (`AUDIT_SALT`) and a human-readable **Activity & Audit Trail** timeline.
+  - Lightweight 15-second / window-focus / visibility refresh on dashboard routes so client signatures appear without manual reload, single-source optimistic state updates, and route-level loading skeletons (`/dashboard`, `/dashboard/projects/[id]`, `/dashboard/billing`, `/p/[slug]`).
+- **SaaS Monetization & Plan Gating (`/dashboard/billing`)**
+  - **Free tier**: up to 3 active projects (enforced server-side on create, reopen, and duplicate), 1 non-declined change order per project (declined orders do not consume the slot, and clients can always submit requests; Pro unlocks quoting unlimited), default ScopeDesk Indigo branding.
+  - **Pro tier ($29/mo or $23/mo billed annually)**: unlimited active projects, unlimited priced change orders and quotes, and custom portal brand color.
+  - Idempotent `/api/stripe/webhook` (`stripe_events`), `past_due` grace-period billing warning banner, `current_period_end` display, and a neutral disabled notice when Stripe is unconfigured.
+- **Isolated One-Click Demo Sandbox (`/login`)**
+  - Creates a dedicated temporary workspace (`profiles.is_demo = true`) seeded with 3 realistic projects, canonical SHA-256 hashes, and audit timelines so concurrent reviewers never interfere with each other.
+  - Protected by per-IP rate limiting (5/hour), a 200-user active sandbox cap, **Try the client view**, **Reset demo data**, demo-only Pro plan simulation, and scheduled 24-hour cleanup (`/api/cron/cleanup-demo`).
+- **Account Recovery, Legal Templates & Production Hardening**
+  - Email/password authentication with signup Terms/Privacy consent, `/forgot-password` and `/reset-password` recovery flow, and Settings password update.
+  - Env-driven `/privacy`, `/terms`, and `/contact` templates (`lib/site-config.ts`, storing inquiries in `contact_messages` with optional Resend alert), plus `/sitemap`, `sitemap.xml`, `robots.txt`, and generated Open Graph image.
+  - Startup production env validation (`instrumentation.ts`), `/api/health` readiness endpoint, optional Resend email delivery, and optional Upstash Redis distributed rate limiting.
+
+---
+
+## Quick Installation
+
+Full production instructions for **VPS**, **Docker**, and **Vercel** live in **[`HowToSetup.md`](HowToSetup.md)**.
+
+### 1. Local Development (5 Minutes)
+
+Prerequisites: **Node.js 22 LTS** (`>= 20.9`), **npm 10+**, and a **Supabase** project.
+
+```bash
+# 1. Install dependencies
+npm ci
+
+# 2. Configure environment variables
+cp .env.example .env.local
+# Fill in NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY,
+# SUPABASE_SERVICE_ROLE_KEY, and NEXT_PUBLIC_APP_URL
+
+# 3. Apply database/schema.sql (or supabase/schema.sql) in the Supabase SQL Editor
+#    and add http://localhost:3000/auth/callback to Supabase Auth Redirect URLs
+
+# 4. Run locally
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000) and click **Try One-Click Demo** (or `/login` → **Enter Demo Workspace**) to explore a private pre-seeded **Northstar Studio** workspace immediately.
+
+### 2. Docker & Docker Compose
+
+ScopeDesk ships with a multi-stage `Dockerfile` (Node.js 22 Alpine, `tini`, non-root `nextjs` user, `/api/health` healthcheck) and `docker-compose.yml` (external `.env.local` configuration + persistent `scopedesk_next_cache` volume):
+
+```bash
+cp .env.example .env.local
+# Fill in your Supabase and app URL variables in .env.local
+
+docker compose --env-file .env.local up -d --build
+curl -s http://localhost:3000/api/health   # {"ok":true,"db":true}
+```
+
+### 3. VPS (Ubuntu/Debian + `systemd` + Nginx) & Vercel
+
+- **VPS:** Build with `npm ci && npm run build`, run `npm run start -- -H 127.0.0.1 -p 3000` under `systemd`, proxy with Nginx + Certbot TLS, and schedule `/api/cron/cleanup-demo` via cron. See [`HowToSetup.md` §5](HowToSetup.md#5-target-1--vps-deployment-ubuntu--debian-linux).
+- **Vercel:** Import the repository, add your Production environment variables, align **Function Region** with your Supabase region (e.g., `sin1` for `ap-southeast-1`, `iad1` for `us-east-1`, `fra1` for `eu-central-1`), and add `https://<your-domain>/auth/callback` to Supabase Auth Redirect URLs. `vercel.json` automatically configures daily `/api/cron/cleanup-demo` cleanup when `CRON_SECRET` is set. See [`HowToSetup.md` §7](HowToSetup.md#7-target-3--vercel-deployment).
 
 ---
 
 ## Database Setup Options
 
-1. **Single-file install (`supabase/schema.sql`)**: Copy and run [`supabase/schema.sql`](supabase/schema.sql) once in the Supabase SQL Editor. It is idempotent and creates all tables (`profiles`, `projects`, `scope_items`, `milestones`, `change_orders`, `audit_events`, `stripe_events`, `contact_messages`), enums, triggers, RLS policies, and `get_public_project`.
-2. **Supabase CLI migrations (`supabase/migrations/0001_init.sql` + `supabase/seed.sql`)**:
-   - [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) mirrors `schema.sql` for `supabase db push` / `supabase migration`.
-   - [`supabase/seed.sql`](supabase/seed.sql) optionally seeds 2 sample proposals into the first existing `public.profiles` workspace (or safely no-ops if no user exists yet).
+All schema files (`database/schema.sql`, `supabase/schema.sql`, and `supabase/migrations/0001_init.sql`) are **byte-for-byte identical**, enforced automatically by `npm run check:schema`:
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full RLS matrix, scope-lock trigger design, and Mermaid signing flow diagram.
+1. **Single-file install:** Paste [`database/schema.sql`](database/schema.sql) (identical to [`supabase/schema.sql`](supabase/schema.sql)) into the Supabase SQL Editor and run once. It is idempotent and creates all 8 tables (`profiles`, `projects`, `scope_items`, `milestones`, `change_orders`, `audit_events`, `stripe_events`, `contact_messages`), enums, indexes, RLS policies, column-level grants, triggers, and RPCs.
+2. **Supabase CLI migrations:** Use [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) with `supabase db push`.
+3. **Optional sample seed:** Run [`database/seed.sql`](database/seed.sql) (identical to [`supabase/seed.sql`](supabase/seed.sql)) after creating your first account if you want sample proposals inside a non-demo workspace.
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full RLS matrix, scope-lock trigger architecture, and Mermaid signing sequence diagram.
 
 ---
 
-## Testing, Quality Checks & CI
+## Environment Variables
+
+All 19 variables are documented in [`.env.example`](.env.example) and [`HowToSetup.md` §3](HowToSetup.md#3-environment-variables-reference):
+
+| Variable | Required | Purpose | Fallback / Impact if Omitted |
+| --- | --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | **Yes** | Supabase project URL | Production server fails fast on startup |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | **Yes** | Supabase public/anon key | Production server fails fast on startup |
+| `SUPABASE_SERVICE_ROLE_KEY` | **Yes** (server) | Privileged server key for client signatures, audit trail, webhooks, demo sandboxes | Portal writes, demo login, `/contact`, and Stripe webhook return `503` |
+| `NEXT_PUBLIC_APP_URL` | **Yes** (prod) | Canonical origin for auth redirects, emails, `robots.txt`, `sitemap.xml` | Defaults to `VERCEL_URL` or `http://localhost:3000` |
+| `NEXT_PUBLIC_COMPANY_NAME` | Recommended | Operator/company name rendered on `/privacy`, `/terms`, `/contact`, footer, and emails | Neutral fallback (`ScopeDesk` / `"the operator of this site"`) |
+| `NEXT_PUBLIC_SUPPORT_EMAIL` | Recommended | Support & legal contact address shown on legal/contact pages | Direct email link omitted; visitors directed to `/contact` form |
+| `NEXT_PUBLIC_LEGAL_JURISDICTION` | Recommended | Governing jurisdiction rendered in `/terms` | Neutral `"applicable local law"` fallback |
+| `AUDIT_SALT` | Recommended | Server salt for SHA-256 IP hashing in `audit_events` | Derives fallback from `SUPABASE_SERVICE_ROLE_KEY` / dev salt |
+| `CRON_SECRET` | Prod Cron | Bearer token authenticating `/api/cron/cleanup-demo` | Cleanup endpoint returns `503` |
+| `ENABLE_DEMO_LOGIN` | Optional | Toggle One-Click Demo Sandbox (`true` / `false`) | Defaults to `true` |
+| `AI_PROVIDER` | Optional | `OPENAI` or `GEMINI` for `/api/ai/draft-scope` | Defaults to `OPENAI` |
+| `AI_API_KEY` | Optional | OpenAI or Gemini API key | Uses deterministic smart template drafter (`fallback-drafter.ts`) |
+| `RESEND_API_KEY` | Optional | Resend API key for client/owner emails and `/contact` alerts | Returns `{ sent: false, reason: "not_configured" }`; UI offers **Copy link** fallback |
+| `EMAIL_FROM` | Optional | Verified sender address (`ScopeDesk <notifications@yourdomain.com>`) | Email delivery stays disabled (graceful fallback) |
+| `CONTACT_EMAIL` | Optional | Inbox receiving `/contact` notifications | Falls back to `EMAIL_FROM`; messages always save in `contact_messages` |
+| `STRIPE_SECRET_KEY` | Optional | Stripe secret key for Checkout & Billing Portal | Normal users see neutral disabled notice; `is_demo` sandboxes can simulate Pro |
+| `STRIPE_WEBHOOK_SECRET` | Optional | Stripe webhook signing secret (`whsec_...`) | `/api/stripe/webhook` returns `503` |
+| `STRIPE_PRO_PRICE_ID` / `STRIPE_PRO_ANNUAL_PRICE_ID` | Optional | Pre-created Stripe recurring Price IDs | Generates inline `$29/mo` and `$276/yr` subscription line items |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Optional | Distributed Upstash Redis rate limiting across instances | Falls back to per-instance in-memory rate limiter |
+
+---
+
+## Testing, Quality Checks & Packaging
 
 ```bash
-npm run check:schema # Verify supabase/schema.sql matches migrations/0001_init.sql
-npm run typecheck    # TypeScript strict check (tsc --noEmit)
-npm run lint         # ESLint (eslint-config-next)
-npm test             # Vitest unit tests (tests/unit/*.test.ts)
-npm run test:e2e     # Playwright E2E suite against `next start`
-npm run build        # Production Next.js build
+npm run check:schema   # Verify byte-for-byte parity of supabase/ and database/ SQL files
+npm run check:hygiene  # Verify zero forbidden artifacts or credentials in tracked files
+npm run typecheck      # Next.js typegen + TypeScript strict check (tsc --noEmit)
+npm run lint           # ESLint (eslint-config-next)
+npm test               # Vitest unit & mocked integration suite (16 files, 88 tests)
+npm run test:e2e       # Playwright Chromium E2E & zero-CSP-violation suite against `next start`
+npm run build          # Production Next.js 16 build
+npm run package:zip    # Build & verify reproducible ScopeDesk-v<version>.zip + SHA-256 checksum
 ```
 
-- **Vercel Function Region & Database Latency (Important for Production)**: In Vercel **Project Settings → Functions → Function Region**, select the region closest to your Supabase database region (for example, `iad1` for Supabase `us-east-1`, `sin1` for `ap-southeast-1`, or `fra1` for `eu-central-1`). Do **not** hardcode `"regions"` in `vercel.json` so buyers deploying to any region can align functions with their Supabase instance directly in the Vercel dashboard. For example, on our reference deployment (`Vercel Functions: iad1 (US East)` talking to `Supabase: ap-southeast-1 (Singapore)`), each cross-ocean database round trip adds ~220–280ms; switching Vercel Functions to `sin1` to match `ap-southeast-1` drops per-query round-trip latency to ~15–40ms across dashboard loads, demo sign-in, and project duplication.
-- **Rate limiting note**: In production with multiple serverless instances, configure `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. Without them, `lib/rate-limit.ts` uses an in-memory map per instance.
-- **Playwright E2E note**: Public landing and login specs run against `next start` with zero external dependencies. The full demo -> AI fallback -> client signature -> change order spec automatically skips when live test Supabase credentials are absent.
-- **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` on every push and pull request.
+- **Region alignment note:** Align your deployment region (Vercel Function Region or VPS/Docker host) with your Supabase database region to keep round-trip query latency around ~15–40ms instead of ~220–280ms across oceans. `vercel.json` intentionally avoids hardcoding `"regions"`.
+- **Rate limiting note:** In multi-instance production deployments, set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` so limits are shared across serverless instances and cold starts.
+- **CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `npm ci`, `check:schema`, `check:hygiene`, `typecheck`, `lint`, `test`, and `build` on every push and pull request.
 
 ---
 
 ## Troubleshooting
 
-- **Email confirmation link fails or redirects to `localhost`**
-  - Verify `NEXT_PUBLIC_APP_URL` matches your running origin (e.g. `http://localhost:3000` or `https://app.yourdomain.com`).
-  - Add `<YOUR_APP_URL>/auth/callback` to Supabase **Authentication → URL Configuration → Redirect URLs**.
-  - For rapid local testing without checking email, temporarily disable **Confirm email** in Supabase **Authentication → Providers → Email**.
-- **RLS or Scope-Lock trigger errors (`insufficient_privilege` / `This proposal is signed and locked`)**
-  - Ensure [`supabase/schema.sql`](supabase/schema.sql) was run completely so `handle_new_user`, `owns_project`, `get_public_project`, and column grants exist.
-  - Once a proposal is `approved` or `completed`, base deliverables, exclusions, and milestones are intentionally locked by `guard_project_integrity` and `guard_locked_scope`; use **Change Orders** instead of editing base scope.
-  - Client portal signing routes require `SUPABASE_SERVICE_ROLE_KEY` on the server (browser JWTs cannot directly set `locked_at`, `approved_at`, or `signed_document_hash`).
-- **Testing Stripe webhooks locally with the Stripe CLI**
-  1. Set `STRIPE_SECRET_KEY=sk_test_...` in `.env.local`.
-  2. Start forwarding webhooks:
-     ```bash
-     stripe listen --forward-to localhost:3000/api/stripe/webhook
-     ```
-  3. Copy the `whsec_...` secret printed by the Stripe CLI into `STRIPE_WEBHOOK_SECRET` in `.env.local` and restart `npm run dev`.
-  4. Trigger test events (`stripe trigger checkout.session.completed` or `stripe trigger invoice.payment_failed`) and inspect `public.stripe_events` and `public.profiles`.
+- **Email confirmation link redirects to `localhost`:** Verify `NEXT_PUBLIC_APP_URL` matches your deployed origin and add `<YOUR_APP_URL>/auth/callback` to Supabase **Authentication → URL Configuration → Redirect URLs**.
+- **Scope-lock or RLS errors (`insufficient_privilege` / `This proposal is signed and locked`):** Ensure `database/schema.sql` (or `supabase/schema.sql`) was executed completely. Signed proposals freeze base deliverables, exclusions, and pricing by design — use **Change Orders** for additions. Portal signing routes require `SUPABASE_SERVICE_ROLE_KEY` on the server.
+- **Testing Stripe webhooks locally:** Run `stripe listen --forward-to localhost:3000/api/stripe/webhook`, set the printed `whsec_...` secret as `STRIPE_WEBHOOK_SECRET`, restart `npm run dev`, and trigger `checkout.session.completed` or `invoice.payment_failed`.
 
 ---
 
-## How to Rebrand and Resell (Under Your Commercial License)
+## Rebranding & Legal Template Notice
 
-1. **License**: Review [`LICENSE`](LICENSE) and fill in your licensee details. You may rebrand, customize, deploy, and monetize ScopeDesk as your own commercial SaaS product.
-2. **Brand Name, Logo & Metadata**:
-   - Update [`components/brand/logo.tsx`](components/brand/logo.tsx) with your brand name and mark.
-   - Update titles, descriptions, and Open Graph copy in [`app/layout.tsx`](app/layout.tsx), [`app/opengraph-image.tsx`](app/opengraph-image.tsx), and [`app/page.tsx`](app/page.tsx).
-3. **Color Palette & Typography**:
-   - Edit the CSS custom properties (`--primary`, `--accent`, etc.) in [`app/globals.css`](app/globals.css) and `DEFAULT_BRAND_COLOR` in [`lib/plans.ts`](lib/plans.ts).
-4. **Plans & Pricing**:
-   - Adjust `FREE_MAX_ACTIVE_PROJECTS`, `FREE_MAX_CHANGE_ORDERS_PER_PROJECT`, `PRO_MONTHLY_PRICE_USD`, and `PRO_ANNUAL_MONTHLY_PRICE_USD` in [`lib/plans.ts`](lib/plans.ts), plus copy in [`components/landing/pricing-section.tsx`](components/landing/pricing-section.tsx) and [`components/billing/billing-panel.tsx`](components/billing/billing-panel.tsx).
-5. **Email Sender & Demo Mode**:
-   - Configure `RESEND_API_KEY`, `EMAIL_FROM`, and `CONTACT_EMAIL` for your custom domain, and set `ENABLE_DEMO_LOGIN=false` if you want signup-only onboarding in production.
-6. **Legal Pages (`/privacy`, `/terms`, `/contact`) — Configure Env Vars & Lawyer Review Required**:
-   - The included `/privacy`, `/terms`, and `/contact` pages are plain-language **templates** driven by [`lib/site-config.ts`](lib/site-config.ts) (`NEXT_PUBLIC_COMPANY_NAME`, `NEXT_PUBLIC_SUPPORT_EMAIL`, `NEXT_PUBLIC_LEGAL_JURISDICTION`, and the `LEGAL_LAST_UPDATED` constant). If any variable is unset, the pages render clean neutral fallbacks instead of raw bracket placeholders. Before launching to real customers, **buyers must set these environment variables** (and update `LEGAL_LAST_UPDATED` after edits) and **have a qualified lawyer review the legal text** for your jurisdiction and business model.
+1. **Brand & Visuals:** Update [`components/brand/logo.tsx`](components/brand/logo.tsx), metadata in [`app/layout.tsx`](app/layout.tsx) / [`app/opengraph-image.tsx`](app/opengraph-image.tsx) / [`app/page.tsx`](app/page.tsx), and theme variables in [`app/globals.css`](app/globals.css) + `DEFAULT_BRAND_COLOR` in [`lib/plans.ts`](lib/plans.ts).
+2. **Plans & Limits:** Edit `FREE_MAX_ACTIVE_PROJECTS`, `FREE_MAX_CHANGE_ORDERS_PER_PROJECT`, and pricing constants in [`lib/plans.ts`](lib/plans.ts).
+3. **Legal Pages (`/privacy`, `/terms`, `/contact`):** Driven by [`lib/site-config.ts`](lib/site-config.ts) (`NEXT_PUBLIC_COMPANY_NAME`, `NEXT_PUBLIC_SUPPORT_EMAIL`, `NEXT_PUBLIC_LEGAL_JURISDICTION`, `LEGAL_LAST_UPDATED`). These pages are plain-language **templates** — set your environment variables and **have qualified legal counsel review them** before serving real customers.
 
 ---
 
-## Documentation & Policies
+## Licensing
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — System design, RLS table, scope-lock triggers, and Mermaid signing sequence diagram
-- [`CHANGELOG.md`](CHANGELOG.md) — Version history across Phases 1–7
-- [`SECURITY.md`](SECURITY.md) — Security architecture and vulnerability disclosure policy
-- [`LICENSE`](LICENSE) — Commercial single-buyer license
+ScopeDesk is distributed under a **Commercial Single-Buyer License**:
+
+- **[`LICENSE`](LICENSE)** — Complete commercial single-buyer license text (rights to rebrand, modify, deploy, and monetize as a hosted SaaS; prohibition on redistributing or reselling the raw source code or template).
+- **[`LICENSE-NOTE.md`](LICENSE-NOTE.md)** — Plain-language buyer guide covering included rights, restrictions, third-party open-source dependencies, legal-template disclaimers, and customization notes.
+
+---
+
+## Additional Documentation
+
+- [`HowToSetup.md`](HowToSetup.md) — Complete installation guide for VPS, Docker, and Vercel, env reference, security model, and reviewer demo walkthrough
+- [`AGENTS.md`](AGENTS.md) — Architecture, folder layout, database design, auth/authorization rules, coding conventions, and workflow reference for developers and AI agents
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — System design, RLS matrix, scope-lock triggers, and Mermaid signing sequence diagram
+- [`CHANGELOG.md`](CHANGELOG.md) — Release history from `v1.0.0` through `v1.6.0`
+- [`SECURITY.md`](SECURITY.md) — Security architecture and vulnerability reporting policy

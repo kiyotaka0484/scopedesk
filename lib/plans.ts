@@ -85,3 +85,19 @@ export function canAddOrQuoteChangeOrder(
   if (isProPlan(tier)) return true;
   return countCountedChangeOrders(orders, options) < FREE_MAX_CHANGE_ORDERS_PER_PROJECT;
 }
+
+/**
+ * Free workspaces keep the default ScopeDesk brand color (or their existing saved
+ * value if they downgraded from Pro without changing color). Only Pro workspaces
+ * may pick a new custom brand color.
+ */
+export function canUseBrandColor(
+  tier: PlanTier | null | undefined,
+  currentBrandColor: string | null | undefined,
+  requestedBrandColor: string,
+): boolean {
+  if (isProPlan(tier)) return true;
+  const requested = requestedBrandColor.trim().toLowerCase();
+  const current = (currentBrandColor ?? DEFAULT_BRAND_COLOR).trim().toLowerCase();
+  return requested === DEFAULT_BRAND_COLOR || requested === current;
+}

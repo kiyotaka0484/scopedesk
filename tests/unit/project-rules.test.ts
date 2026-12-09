@@ -6,6 +6,8 @@ import {
   canToggleDeliverable,
   evaluateProjectCompletion,
   formatAuditEventForTimeline,
+  mapMilestoneDbError,
+  validateChangeOrderRevisionTarget,
 } from "@/lib/project-rules";
 import type { AuditEventType } from "@/types/database";
 
@@ -174,5 +176,30 @@ describe("project state rules", () => {
     });
     expect(reopened.label).toBe("Project reopened");
     expect(reopened.detailLines[0]).toMatch(/reopened|completed/i);
+  });
+
+  it("maps milestone PostgreSQL error codes to safe, specific user messages", () => {
+    expect(mapMilestoneDbError({ code: "42501" })).toMatch(/locked/i);
+    expect(mapMilestoneDbError({ code: "23514" })).toMatch(/not allowed/i);
+    expect(mapMilestoneDbError({ code: "42703" })).toMatch(/schema/i);
+    expect(mapMilestoneDbError({ code: "42883" })).toMatch(/schema/i);
+    expect(mapMilestoneDbError({ code: "23505" })).toMatch(/refresh and try again/i);
+    expect(mapMilestoneDbError({})).toMatch(/refresh and try again/i);
+  });
+
+  it("validates declined change order revision targets and blocks duplicate active revisions", () => {
+    const orders = [
+      { id: "co-rejected", status: "rejected" as const, supersedes_id: null },
+      { id: "co-pending", status: "pending" as const, supersedes_id: null },
+      { id: "co-rejected-superseded", status: "rejected" as const, supersedes_id: null },
+      { id: "co-rev-active", status: "pending" as const, supersedes_id: "co-rejected-superseded" },
+    ];
+
+    expect(validateChangeOrderRevisionTarget(orders, "co-rejected")).toEqual({ ok: true });
+    expect(validateChangeOrderRevisionTarget(orders, "missing").ok).toBe(false);
+    expect(validateChangeOrderRevisionTarget(orders, "co-pending").ok).toBe(false);
+    const dupRes = validateChangeOrderRevisionTarget(orders, "co-rejected-superseded");
+    expect(dupRes.ok).toBe(false);
+    if (!dupRes.ok) expect(dupRes.error).toMatch(/already has an active revised quote/i);
   });
 });
