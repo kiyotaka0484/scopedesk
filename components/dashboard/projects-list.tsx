@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useOptimistic, useState, useTransition } from "react";
+import { useMemo, useOptimistic, useState, useTransition } from "react";
 import {
   ArrowUpRight,
   Copy,
@@ -25,10 +25,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { formatCurrency, formatDateTime, pluralize } from "@/lib/format";
-import {
-  unmarkProjectDeleting,
-  useOptimisticDeletedProjectIds,
-} from "@/lib/optimistic-deletes";
+import { useOptimisticDeletedProjectIds } from "@/lib/optimistic-deletes";
 import { contractTotal, deliverableProgress } from "@/lib/projects";
 import { cn } from "@/lib/utils";
 import type {
@@ -73,17 +70,6 @@ export function ProjectsList({
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [, startDuplicateTransition] = useTransition();
   const deletingIds = useOptimisticDeletedProjectIds();
-
-  // Clean up optimistic deletion markers once server props no longer contain them.
-  useEffect(() => {
-    if (deletingIds.size === 0) return;
-    const serverIds = new Set(projects.map((p) => p.id));
-    for (const id of deletingIds) {
-      if (!serverIds.has(id)) {
-        unmarkProjectDeleting(id);
-      }
-    }
-  }, [projects, deletingIds]);
 
   const visibleServerProjects = useMemo(
     () => (deletingIds.size === 0 ? projects : projects.filter((p) => !deletingIds.has(p.id))),
