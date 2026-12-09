@@ -487,7 +487,7 @@ as $$
 $$;
 
 revoke all on function public.owns_project(uuid) from public;
-grant execute on function public.owns_project(uuid) to authenticated;
+grant execute on function public.owns_project(uuid) to authenticated, service_role;
 
 -- profiles: read/update own row only. Rows are created by the auth trigger.
 drop policy if exists "profiles_select_own" on public.profiles;
@@ -566,6 +566,19 @@ grant select on public.audit_events to authenticated;
 
 -- stripe_events: strictly server-only (service_role bypasses RLS).
 revoke all on public.stripe_events from anon, authenticated;
+
+-- Ensure schema usage and full service_role access even when a Supabase project
+-- restricts default privileges on public tables.
+grant usage on schema public to anon, authenticated, service_role;
+grant all privileges
+  on public.profiles,
+     public.projects,
+     public.scope_items,
+     public.milestones,
+     public.change_orders,
+     public.audit_events,
+     public.stripe_events
+  to service_role;
 
 -- ---------------------------------------------------------------------------
 -- Public portal read RPC
@@ -647,9 +660,9 @@ as $$
 $$;
 
 revoke all on function public.get_public_project(text) from public;
-grant execute on function public.get_public_project(text) to anon, authenticated;
+grant execute on function public.get_public_project(text) to anon, authenticated, service_role;
 
 -- Internal helpers are not callable through the API.
 revoke all on function public.handle_new_user() from public, anon, authenticated;
 revoke all on function public.is_end_user_request() from public;
-grant execute on function public.is_end_user_request() to anon, authenticated;
+grant execute on function public.is_end_user_request() to anon, authenticated, service_role;
