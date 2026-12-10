@@ -24,16 +24,23 @@ const normalizedEmail = z
   .toLowerCase()
   .pipe(z.email("Enter a valid email address"));
 
+export const PASSWORD_MAX_LENGTH = 128;
+
 export const passwordSchema = z
   .string()
   .min(8, "Use at least 8 characters")
-  .max(128, "Use 128 characters or fewer")
+  .max(PASSWORD_MAX_LENGTH, `Use ${PASSWORD_MAX_LENGTH} characters or fewer`)
   .regex(/[A-Za-z]/, "Include at least one letter")
   .regex(/[0-9]/, "Include at least one number");
 
+const confirmPasswordField = z
+  .string()
+  .min(1, "Please confirm your new password")
+  .max(PASSWORD_MAX_LENGTH);
+
 export const signInSchema = z.object({
   email: normalizedEmail,
-  password: z.string().min(1, "Password is required").max(128),
+  password: z.string().min(1, "Password is required").max(PASSWORD_MAX_LENGTH),
 });
 
 export const signUpSchema = z.object({
@@ -53,7 +60,7 @@ export const forgotPasswordSchema = z.object({
 export const resetPasswordSchema = z
   .object({
     password: passwordSchema,
-    confirmPassword: z.string().min(1, "Please confirm your new password").max(128),
+    confirmPassword: confirmPasswordField,
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: "Passwords do not match",
@@ -62,9 +69,9 @@ export const resetPasswordSchema = z
 
 export const changePasswordSchema = z
   .object({
-    currentPassword: z.string().min(1, "Enter your current password").max(128),
+    currentPassword: z.string().min(1, "Enter your current password").max(PASSWORD_MAX_LENGTH),
     newPassword: passwordSchema,
-    confirmPassword: z.string().min(1, "Please confirm your new password").max(128),
+    confirmPassword: confirmPasswordField,
   })
   .refine((data) => data.newPassword === data.confirmPassword, {
     message: "Passwords do not match",
@@ -90,7 +97,7 @@ export const contactMessageSchema = z.object({
 
 export const publicSlugSchema = z
   .string()
-  .regex(/^[a-z0-9][a-z0-9-]{7,79}$/, "Invalid proposal link");
+  .regex(/^[a-z0-9][a-z0-9-]{7,119}$/, "Invalid proposal link");
 
 export const uuidSchema = z.uuid("Invalid identifier");
 

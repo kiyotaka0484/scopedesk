@@ -3,6 +3,7 @@ import "server-only";
 import { headers } from "next/headers";
 
 import { recordAuditEvent } from "@/lib/audit";
+import { requireOwnedProject } from "@/lib/auth/require-owned-project";
 import {
   canSetMilestoneStatus,
   canToggleDeliverable,
@@ -11,14 +12,9 @@ import {
 import { clientIp } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { toggleScopeItemSchema, updateMilestoneStatusSchema } from "@/lib/validations";
-import type { MilestoneStatus } from "@/types/database";
+import type { MilestoneStatus, ProjectStatus } from "@/types/database";
 
-import {
-  invalidateWorkspace,
-  requireAuthUser,
-  resolveAgencyActorName,
-  type ActionResult,
-} from "./shared";
+import { invalidateWorkspace, resolveAgencyActorName, type ActionResult } from "./shared";
 
 export async function toggleScopeItemImpl(formData: FormData): Promise<ActionResult> {
   const parsed = toggleScopeItemSchema.safeParse({
@@ -31,21 +27,19 @@ export async function toggleScopeItemImpl(formData: FormData): Promise<ActionRes
     return { ok: false, error: "Invalid deliverable update." };
   }
 
-  const { supabase, user } = await requireAuthUser();
-  if (!user) return { ok: false, error: "You must be signed in." };
-
   const { itemId, projectId, completed } = parsed.data;
 
-  const { data: project, error: projectLookupError } = await supabase
-    .from("projects")
-    .select("id, status, public_slug")
-    .eq("id", projectId)
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (projectLookupError || !project) {
-    return { ok: false, error: "Project not found." };
+  // (a) Authenticate via supabase.auth.getUser() and (b) verify project ownership before mutating.
+  const ownership = await requireOwnedProject<{
+    id: string;
+    status: ProjectStatus;
+    public_slug: string;
+  }>(projectId, { select: "id, status, public_slug" });
+  if (!ownership.ok) {
+    return { ok: false, status: ownership.status, error: ownership.error };
   }
+
+  const { supabase, user, project } = ownership;
 
   const gate = canToggleDeliverable(project.status);
   if (!gate.ok) {
@@ -56,7 +50,7 @@ export async function toggleScopeItemImpl(formData: FormData): Promise<ActionRes
     .from("scope_items")
     .update({ is_completed: completed })
     .eq("id", itemId)
-    .eq("project_id", projectId)
+    .eq("project_id", project.id)
     .eq("type", "deliverable");
 
   if (error) {
@@ -64,7 +58,7 @@ export async function toggleScopeItemImpl(formData: FormData): Promise<ActionRes
     return { ok: false, error: "Could not update deliverable status." };
   }
 
-  invalidateWorkspace(user.id, { projectId, publicSlug: project.public_slug });
+  invalidateWorkspace(user.id, { projectId: project.id, publicSlug: project.public_slug });
   return { ok: true };
 }
 
@@ -76,21 +70,23 @@ export async function updateMilestoneStatusImpl(input: {
   const parsed = updateMilestoneStatusSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid milestone status." };
 
-  const { supabase, user } = await requireAuthUser();
-  if (!user) return { ok: false, error: "You must be signed in." };
-
   const { milestoneId, projectId, status } = parsed.data;
 
-  const { data: project, error: projectLookupError } = await supabase
-    .from("projects")
-    .select("id, status, currency, public_slug, milestones(id, title, amount, status)")
-    .eq("id", projectId)
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (projectLookupError || !project) {
-    return { ok: false, error: "Project not found." };
+  // (a) Authenticate via supabase.auth.getUser() and (b) verify project ownership before mutating or auditing.
+  const ownership = await requireOwnedProject<{
+    id: string;
+    status: ProjectStatus;
+    currency: string | null;
+    public_slug: string;
+    milestones?: Array<{ id: string; title: string; amount: number; status: MilestoneStatus }>;
+  }>(projectId, {
+    select: "id, status, currency, public_slug, milestones(id, title, amount, status)",
+  });
+  if (!ownership.ok) {
+    return { ok: false, status: ownership.status, error: ownership.error };
   }
+
+  const { supabase, user, project } = ownership;
 
   const gate = canSetMilestoneStatus(project.status, status);
   if (!gate.ok) {
@@ -104,7 +100,7 @@ export async function updateMilestoneStatusImpl(input: {
     .from("milestones")
     .update({ status })
     .eq("id", milestoneId)
-    .eq("project_id", projectId)
+    .eq("project_id", project.id)
     .select("id, title, amount, status")
     .maybeSingle();
 
@@ -125,8 +121,10 @@ export async function updateMilestoneStatusImpl(input: {
     return { ok: false, error: "Milestone not found on this project." };
   }
 
+  // (c) Only after ownership verification and successful user-scoped update, append audit event.
   if (!previousMilestone || previousMilestone.status !== status) {
     try {
+      // Service role needed: audit_events revokes INSERT from authenticated users so audit logs are tamper-evident.
       const admin = createAdminClient();
       if (admin) {
         const [reqHeaders, profileRes] = await Promise.all([
@@ -139,7 +137,7 @@ export async function updateMilestoneStatusImpl(input: {
         ]);
 
         await recordAuditEvent(admin, {
-          projectId,
+          projectId: project.id,
           eventType: status === "paid" ? "milestone_paid" : "milestone_status_changed",
           actorName: resolveAgencyActorName(profileRes.data),
           ip: clientIp(reqHeaders),
@@ -159,6 +157,6 @@ export async function updateMilestoneStatusImpl(input: {
     }
   }
 
-  invalidateWorkspace(user.id, { projectId, publicSlug: project.public_slug });
+  invalidateWorkspace(user.id, { projectId: project.id, publicSlug: project.public_slug });
   return { ok: true };
 }

@@ -1,3 +1,4 @@
+// AUTH: public by design (no-login client change request); capability = 128-bit unguessable slug + rate limit (10/m) + Zod + status='approved' state guard
 import { revalidatePath } from "next/cache";
 import { after, NextResponse, type NextRequest } from "next/server";
 
@@ -54,6 +55,8 @@ export async function POST(
     );
   }
 
+  // Service role needed: anonymous portal clients have no auth session; inserts a single pending
+  // client change request scoped strictly to the slug-resolved approved project_id.
   const admin = createAdminClient();
   if (!admin) {
     return NextResponse.json(
@@ -64,7 +67,7 @@ export async function POST(
 
   const { data: project, error: lookupError } = await admin
     .from("projects")
-    .select("id, status")
+    .select("id, public_slug, status")
     .eq("public_slug", parsedSlug.data)
     .maybeSingle();
 
@@ -73,7 +76,7 @@ export async function POST(
     return NextResponse.json({ ok: false, error: "Could not load proposal." }, { status: 500 });
   }
 
-  if (!project) {
+  if (!project || project.public_slug !== parsedSlug.data) {
     return NextResponse.json({ ok: false, error: "Proposal not found." }, { status: 404 });
   }
 
@@ -82,6 +85,7 @@ export async function POST(
     return NextResponse.json({ ok: false, error: gate.error }, { status: gate.status });
   }
 
+  // Service role needed: change_orders denies anon writes; inserts one client-requested row bound to project.id.
   const { data: inserted, error: insertError } = await admin
     .from("change_orders")
     .insert({

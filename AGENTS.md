@@ -83,6 +83,7 @@ This guide documents ScopeDesk's actual architecture, folder layout, database de
 │   └── seed.sql                  # Optional sample seed script
 ├── lib/
 │   ├── ai/                       # brief-parser.ts, templates/{digital,creative}-templates.ts, fallback-drafter.ts
+│   ├── auth/require-owned-project.ts # Shared (a) getUser -> (b) owner check -> (c) mutate/audit guard
 │   ├── demo/                     # seed-data.ts (pure + assertValidSeedWorkspace), seed.ts, session.ts
 │   ├── email/                    # send.ts, template.ts, notifications.ts
 │   ├── security/csp.ts           # Runtime Content-Security-Policy builder
@@ -90,6 +91,7 @@ This guide documents ScopeDesk's actual architecture, folder layout, database de
 │   ├── supabase/                 # client.ts, server.ts (uses next/cache io()), admin.ts (server-only), proxy.ts
 │   ├── audit.ts, audit-helpers.ts # Canonical JSON SHA-256 hashing, IP hashing, state guards, audit writer
 │   ├── env.ts                    # Typed env helpers + production fail-fast Zod validation
+│   ├── form-data.ts              # Safe FormData string extraction helper
 │   ├── format.ts                 # formatCurrency, formatDate, formatDateTime (UTC), formatUtcTimestamp, pluralize
 │   ├── optimistic-deletes.ts     # Shared useSyncExternalStore client store for instant delete UX
 │   ├── plans.ts                  # Single source of truth for Free/Pro limits, features & change-order counting
@@ -107,14 +109,15 @@ This guide documents ScopeDesk's actual architecture, folder layout, database de
 │   ├── check-archive-hygiene.mjs # Blocks forbidden artifacts and real credentials
 │   └── package-zip.mjs           # Builds & verifies reproducible ScopeDesk/ submission ZIP + SHA-256 checksum
 ├── tests/
-│   ├── unit/                     # Vitest unit & mocked-Supabase integration tests (16 files, 88 tests)
+│   ├── unit/                     # Vitest unit & mocked-Supabase integration tests (19 files, 97 tests)
 │   └── e2e/scopedesk.spec.ts     # Playwright Chromium E2E & zero-CSP-violation suite
 ├── types/                        # database.ts (Supabase table/RPC types), portal.ts (PublicProject & ApiResult)
 ├── proxy.ts                      # Next.js 16 request proxy (session refresh + CSP)
 ├── instrumentation.ts            # Startup hook calling validateProductionEnv()
+├── .nvmrc                        # Pinned Node.js major version (22)
 ├── Dockerfile, docker-compose.yml, .dockerignore
 ├── HowToSetup.md, README.md, CHANGELOG.md, LICENSE, LICENSE-NOTE.md, SECURITY.md
-└── docs/                         # ARCHITECTURE.md, screenshots/
+└── docs/                         # ARCHITECTURE.md, DATABASE.md, screenshots/
 ```
 
 ---
@@ -213,6 +216,6 @@ The Client Approval Portal (`/p/[slug]`) is **intentionally no-login** so agency
 
 1. **No direct table access for `anon`:** `revoke all` on all application tables for `anon`. Reads go exclusively through `public.get_public_project(p_slug)`, which excludes `draft` projects and omits `user_id`, `client_email`, Stripe IDs, and raw/hashed IPs.
 2. **Robots & framing protection:** `/p/[slug]` sets `robots: { index: false, follow: false }`, `/p/` is disallowed in `app/robots.ts`, and `X-Frame-Options: DENY` prevents clickjacking.
-3. **Unguessable slugs + rate limiting:** Slugs include 10 random alphanumeric characters (`generatePublicSlug`), and all portal POST routes enforce per-IP+slug rate limits (`lib/rate-limit.ts`).
+3. **Unguessable 128-bit slugs + rate limiting:** Slugs include a 128-bit cryptographically random base36 suffix (16 CSPRNG bytes, zero modulo bias via `generatePublicSlug`), and all portal POST routes enforce per-IP+slug rate limits (`lib/rate-limit.ts`).
 4. **Strict Zod + state-machine validation:** `approve`, `change-orders`, and `decision` routes validate inputs with Zod, enforce pure guards (`canApproveProposal`, `canRequestChangeOrder`, `canDecideChangeOrder`), and perform atomic server-side writes (`status = 'sent' AND locked_at IS NULL` or `decide_change_order_atomic` with `FOR UPDATE` locking).
 5. **Explicit signer consent & tamper-evident audit trail:** Proposal sign-off requires an unchecked consent checkbox and empty name input by default; change-order decisions also start empty and require typing a name. Signatures compute a canonical JSON SHA-256 hash (`lib/audit-helpers.ts`) stored on `projects.signed_document_hash` and `audit_events` alongside salted IP hashes (`AUDIT_SALT`).

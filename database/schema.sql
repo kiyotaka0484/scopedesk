@@ -142,8 +142,9 @@ create table if not exists public.projects (
   id               uuid primary key default gen_random_uuid(),
   user_id          uuid not null references public.profiles (id) on delete cascade,
   public_slug      text not null unique
-                     default substr(replace(gen_random_uuid()::text, '-', ''), 1, 16)
-                     check (public_slug ~ '^[a-z0-9][a-z0-9-]{7,79}$'),
+                     default replace(gen_random_uuid()::text, '-', '')
+                     constraint projects_public_slug_check
+                       check (public_slug ~ '^[a-z0-9][a-z0-9-]{7,119}$'),
   client_name      text not null check (char_length(client_name) between 1 and 160),
   client_email     text check (client_email is null or client_email ~* '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
   title            text not null check (char_length(title) between 1 and 200),
@@ -167,6 +168,12 @@ create table if not exists public.projects (
 
 alter table public.projects
   add column if not exists signed_document_hash text;
+
+alter table public.projects
+  drop constraint if exists projects_public_slug_check;
+alter table public.projects
+  add constraint projects_public_slug_check
+    check (public_slug ~ '^[a-z0-9][a-z0-9-]{7,119}$');
 
 create index if not exists projects_user_id_created_at_idx
   on public.projects (user_id, created_at desc);

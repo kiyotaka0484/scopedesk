@@ -36,11 +36,12 @@ export async function seedDemoWorkspace(admin: AdminClient, userId: string) {
 
   let profileUpserted = false;
 
-  // Wave 1: insert all 3 projects in a single bulk call.
+  // Service role needed: seeds pre-signed/locked demo projects with signed_document_hash (blocked for end-user JWTs by triggers);
+  // all rows are explicitly bound to this demo userId.
   let { error: projectsError } = await admin.from("projects").insert(projectRows);
 
   if (projectsError?.code === "23503") {
-    // Safety fallback if the profile row does not yet exist.
+    // Service role needed: profiles.is_demo and plan_tier are excluded from authenticated grants; scoped to id = userId.
     const { error: profileError } = await admin
       .from("profiles")
       .upsert({ id: userId, ...DEMO_PROFILE_DEFAULTS }, { onConflict: "id" });
@@ -56,7 +57,8 @@ export async function seedDemoWorkspace(admin: AdminClient, userId: string) {
     throw new Error(`Demo project insert failed: ${projectsError.message}`);
   }
 
-  // Wave 2: update demo profile flags + bulk-insert all child rows in parallel.
+  // Service role needed: sets demo profile defaults (id = userId, is_demo = true) and bulk-inserts child items
+  // plus tamper-evident audit_events scoped strictly to the 3 freshly created project UUIDs.
   const wave2 = await Promise.all([
     profileUpserted
       ? Promise.resolve({ error: null })
@@ -85,6 +87,8 @@ export async function seedDemoWorkspace(admin: AdminClient, userId: string) {
 
 /** Wipes and re-seeds the demo workspace (projects cascade to children). */
 export async function resetDemoWorkspace(admin: AdminClient, userId: string) {
+  // Service role needed: deletes locked demo projects (blocked for end-user JWTs by scope-lock triggers);
+  // caller verifies profiles.is_demo = true first and delete is strictly scoped to user_id = userId.
   const { error } = await admin.from("projects").delete().eq("user_id", userId);
   if (error) throw new Error(`Could not reset demo workspace: ${error.message}`);
   await seedDemoWorkspace(admin, userId);

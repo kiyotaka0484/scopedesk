@@ -1,3 +1,4 @@
+// AUTH: signed-in user via supabase.auth.getUser(); per-user+IP rate limit (10/m) + server-owned Stripe session
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getAppUrl, isSupabaseConfigured } from "@/lib/env";

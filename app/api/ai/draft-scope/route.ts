@@ -1,3 +1,4 @@
+// AUTH: signed-in user via supabase.auth.getUser(); per-user+IP rate limit (20/5m)
 import { NextResponse, type NextRequest } from "next/server";
 
 import { draftScopeFallback } from "@/lib/ai/fallback-drafter";

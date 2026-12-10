@@ -1,3 +1,4 @@
+// AUTH: public by design (no-login client CO decision); capability = 128-bit unguessable slug + order.project_id match + rate limit (15/m) + Zod + atomic RPC guard
 import { revalidatePath } from "next/cache";
 import { after, NextResponse, type NextRequest } from "next/server";
 
@@ -74,6 +75,8 @@ export async function POST(
     );
   }
 
+  // Service role needed: anonymous portal clients have no auth session, and decide_change_order_atomic
+  // is service_role-only so deciding a change order and inserting its milestone execute atomically.
   const admin = createAdminClient();
   if (!admin) {
     return NextResponse.json(
@@ -84,7 +87,7 @@ export async function POST(
 
   const { data: project, error: lookupError } = await admin
     .from("projects")
-    .select("id, status, currency")
+    .select("id, public_slug, status, currency")
     .eq("public_slug", parsedSlug.data)
     .maybeSingle();
 
@@ -93,13 +96,13 @@ export async function POST(
     return NextResponse.json({ ok: false, error: "Could not load proposal." }, { status: 500 });
   }
 
-  if (!project) {
+  if (!project || project.public_slug !== parsedSlug.data) {
     return NextResponse.json({ ok: false, error: "Proposal not found." }, { status: 404 });
   }
 
   const { data: existingOrder, error: orderError } = await admin
     .from("change_orders")
-    .select("id, title, description, added_amount, added_days, status, requested_by")
+    .select("id, project_id, title, description, added_amount, added_days, status, requested_by")
     .eq("id", parsedOrderId.data)
     .eq("project_id", project.id)
     .maybeSingle();
@@ -109,6 +112,14 @@ export async function POST(
     return NextResponse.json({ ok: false, error: "Could not load change order." }, { status: 500 });
   }
 
+  // Explicit server-side relationship guard: order.project_id must match the slug-resolved project.
+  if (!existingOrder || existingOrder.project_id !== project.id) {
+    return NextResponse.json(
+      { ok: false, error: "Change order not found for this proposal." },
+      { status: 404 },
+    );
+  }
+
   const gate = canDecideChangeOrder(project.status, existingOrder);
   if (!gate.ok) {
     return NextResponse.json({ ok: false, error: gate.error }, { status: gate.status });
@@ -116,17 +127,17 @@ export async function POST(
 
   const documentHash = computeSha256Hex(
     buildCanonicalChangeOrderSnapshot({
-      orderId: existingOrder!.id,
+      orderId: existingOrder.id,
       projectId: project.id,
-      title: existingOrder!.title,
-      description: existingOrder!.description,
-      addedAmount: existingOrder!.added_amount,
-      addedDays: existingOrder!.added_days,
+      title: existingOrder.title,
+      description: existingOrder.description,
+      addedAmount: existingOrder.added_amount,
+      addedDays: existingOrder.added_days,
     }),
   );
 
-  // Atomically update the change order and (when approved) append the matching
-  // pending milestone inside a single Postgres transaction via service_role RPC.
+  // Service role needed: execute decide_change_order_atomic (service_role-only RPC) scoped to both
+  // verified project.id and parsedOrderId.data inside a single row-locked Postgres transaction.
   const { data: rpcRaw, error: rpcError } = await admin.rpc("decide_change_order_atomic", {
     p_project_id: project.id,
     p_order_id: parsedOrderId.data,

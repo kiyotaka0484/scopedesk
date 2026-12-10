@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { requireOwnedProject } from "@/lib/auth/require-owned-project";
 import { canCreateActiveProject, FREE_MAX_ACTIVE_PROJECTS } from "@/lib/plans";
 import { evaluateProjectCompletion } from "@/lib/project-rules";
 import {
@@ -18,10 +19,14 @@ import {
   indexedFieldErrorsFrom,
   proposalInputSchema,
   updateProjectStatusSchema,
-  uuidSchema,
   type ProposalInput,
 } from "@/lib/validations";
-import type { ProjectStatus } from "@/types/database";
+import type {
+  ChangeOrderStatus,
+  MilestoneStatus,
+  ProjectStatus,
+  ScopeItemType,
+} from "@/types/database";
 
 import {
   dispatchSentNotificationAndAudit,
@@ -46,7 +51,7 @@ export async function createProjectImpl(
   }
 
   const { supabase, user } = await requireAuthUser();
-  if (!user) return { ok: false, error: "You must be signed in." };
+  if (!user) return { ok: false, status: 401, error: "You must be signed in." };
 
   const [{ data: profile }, { count: activeCount }] = await Promise.all([
     supabase
@@ -162,9 +167,6 @@ export async function updateProjectImpl(
   projectId: string,
   input: ProposalInput,
 ): Promise<ActionResult<SentDispatchInfo>> {
-  const parsedId = uuidSchema.safeParse(projectId);
-  if (!parsedId.success) return { ok: false, error: "Invalid project identifier." };
-
   const parsed = proposalInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -174,21 +176,34 @@ export async function updateProjectImpl(
     };
   }
 
-  const { supabase, user } = await requireAuthUser();
-  if (!user) return { ok: false, error: "You must be signed in." };
+  // (a) Authenticate via supabase.auth.getUser() and (b) verify project ownership first.
+  const ownership = await requireOwnedProject<{
+    id: string;
+    status: ProjectStatus;
+    locked_at: string | null;
+    public_slug: string;
+  }>(projectId, {
+    select: "id, status, locked_at, public_slug",
+    notFoundMessage: "Proposal not found.",
+  });
+  if (!ownership.ok) {
+    return { ok: false, status: ownership.status, error: ownership.error };
+  }
+
+  const { supabase, user, project: existing } = ownership;
+
+  if (existing.locked_at !== null || existing.status === "approved" || existing.status === "completed") {
+    return {
+      ok: false,
+      error: "This proposal is signed and locked. Use a change order to adjust scope or pricing.",
+    };
+  }
 
   const [
-    { data: existing, error: lookupError },
     { data: profile },
     { data: existingItems, error: itemsError },
     { data: existingMilestones, error: milestonesError },
   ] = await Promise.all([
-    supabase
-      .from("projects")
-      .select("id, status, locked_at, public_slug")
-      .eq("id", parsedId.data)
-      .eq("user_id", user.id)
-      .maybeSingle(),
     supabase
       .from("profiles")
       .select("agency_name, full_name, brand_color")
@@ -197,27 +212,16 @@ export async function updateProjectImpl(
     supabase
       .from("scope_items")
       .select("id, is_completed, type, created_at")
-      .eq("project_id", parsedId.data),
+      .eq("project_id", existing.id),
     supabase
       .from("milestones")
       .select("id, title, amount, status, created_at")
-      .eq("project_id", parsedId.data),
+      .eq("project_id", existing.id),
   ]);
-
-  if (lookupError || !existing) {
-    return { ok: false, error: "Proposal not found." };
-  }
 
   if (itemsError || milestonesError) {
     console.error("[update-project:load-children]", itemsError ?? milestonesError);
     return { ok: false, error: "Could not load existing deliverables or milestones." };
-  }
-
-  if (existing.locked_at !== null || existing.status === "approved" || existing.status === "completed") {
-    return {
-      ok: false,
-      error: "This proposal is signed and locked. Use a change order to adjust scope or pricing.",
-    };
   }
 
   const data = parsed.data;
@@ -297,6 +301,7 @@ export async function updateProjectImpl(
     return { ok: false, error: "Could not save updated deliverables or milestones." };
   }
 
+  // (c) Only after ownership verification and successful update, dispatch sent audit/email.
   let sentInfo: SentDispatchInfo | undefined;
   if (existing.status === "draft" && data.status === "sent") {
     sentInfo = await dispatchSentNotificationAndAudit({
@@ -320,16 +325,21 @@ export async function deleteProjectImpl(
   projectId: string,
   options?: { redirectToDashboard?: boolean },
 ): Promise<ActionResult> {
-  const parsedId = uuidSchema.safeParse(projectId);
-  if (!parsedId.success) return { ok: false, error: "Invalid project identifier." };
+  // (a) Authenticate via supabase.auth.getUser() and (b) verify project ownership first.
+  const ownership = await requireOwnedProject<{ id: string; public_slug: string }>(projectId, {
+    select: "id, public_slug",
+    notFoundMessage: "Proposal not found.",
+  });
+  if (!ownership.ok) {
+    return { ok: false, status: ownership.status, error: ownership.error };
+  }
 
-  const { supabase, user } = await requireAuthUser();
-  if (!user) return { ok: false, error: "You must be signed in." };
+  const { supabase, user, project } = ownership;
 
   const { error } = await supabase
     .from("projects")
     .delete()
-    .eq("id", parsedId.data)
+    .eq("id", project.id)
     .eq("user_id", user.id);
 
   if (error) {
@@ -338,7 +348,8 @@ export async function deleteProjectImpl(
   }
 
   updateTag(`workspace:${user.id}`);
-  updateTag(`project:${parsedId.data}`);
+  updateTag(`project:${project.id}`);
+  updateTag(`portal:${project.public_slug}`);
   revalidatePath("/dashboard");
 
   if (options?.redirectToDashboard) {
@@ -348,6 +359,20 @@ export async function deleteProjectImpl(
   return { ok: true };
 }
 
+type StatusProjectRow = {
+  id: string;
+  status: ProjectStatus;
+  title: string;
+  client_name: string;
+  client_email: string | null;
+  total_amount: number | string;
+  currency: string;
+  public_slug: string;
+  scope_items: Array<{ type: ScopeItemType; is_completed: boolean }>;
+  milestones: Array<{ amount: number; status: MilestoneStatus }>;
+  change_orders: Array<{ added_amount: number | string; status: ChangeOrderStatus }>;
+};
+
 export async function updateProjectStatusImpl(input: {
   projectId: string;
   status: ProjectStatus;
@@ -356,10 +381,19 @@ export async function updateProjectStatusImpl(input: {
   const parsed = updateProjectStatusSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid status update." };
 
-  const { supabase, user } = await requireAuthUser();
-  if (!user) return { ok: false, error: "You must be signed in." };
+  // (a) Authenticate via supabase.auth.getUser() and (b) verify project ownership first.
+  const ownership = await requireOwnedProject<StatusProjectRow>(parsed.data.projectId, {
+    select:
+      "id, status, title, client_name, client_email, total_amount, currency, public_slug, scope_items(type, is_completed), milestones(amount, status), change_orders(added_amount, status)",
+    notFoundMessage: "Proposal not found.",
+  });
+  if (!ownership.ok) {
+    return { ok: false, status: ownership.status, error: ownership.error };
+  }
 
-  const [{ data: profile }, { data: currentProject }, { count: activeCount }] = await Promise.all([
+  const { supabase, user, project: currentProject } = ownership;
+
+  const [{ data: profile }, { count: activeCount }] = await Promise.all([
     supabase
       .from("profiles")
       .select("plan_tier, agency_name, full_name, brand_color")
@@ -367,22 +401,10 @@ export async function updateProjectStatusImpl(input: {
       .maybeSingle(),
     supabase
       .from("projects")
-      .select(
-        "id, status, title, client_name, client_email, total_amount, currency, public_slug, scope_items(type, is_completed), milestones(amount, status), change_orders(added_amount, status)",
-      )
-      .eq("id", parsed.data.projectId)
-      .eq("user_id", user.id)
-      .maybeSingle(),
-    supabase
-      .from("projects")
       .select("id", { count: "exact", head: true })
       .eq("user_id", user.id)
       .neq("status", "completed"),
   ]);
-
-  if (!currentProject) {
-    return { ok: false, error: "Proposal not found." };
-  }
 
   if (
     parsed.data.status !== "completed" &&
@@ -446,7 +468,7 @@ export async function updateProjectStatusImpl(input: {
   const { data: project, error } = await supabase
     .from("projects")
     .update({ status: parsed.data.status })
-    .eq("id", parsed.data.projectId)
+    .eq("id", currentProject.id)
     .eq("user_id", user.id)
     .select("id, public_slug")
     .maybeSingle();
@@ -456,6 +478,7 @@ export async function updateProjectStatusImpl(input: {
     return { ok: false, error: error?.message || "Could not update project status." };
   }
 
+  // (c) Only after ownership verification and successful update, write audit events.
   const agencyName = resolveAgencyActorName(profile);
 
   let sentInfo: SentDispatchInfo | undefined;
@@ -496,34 +519,49 @@ export async function updateProjectStatusImpl(input: {
   return { ok: true, data: sentInfo };
 }
 
+type DuplicateSourceRow = {
+  id: string;
+  title: string;
+  client_name: string;
+  client_email: string | null;
+  summary: string | null;
+  currency: string;
+  total_amount: number;
+  scope_items: Array<{
+    title: string;
+    description: string | null;
+    type: ScopeItemType;
+    sort_order: number;
+  }>;
+  milestones: Array<{
+    title: string;
+    amount: number;
+    due_date: string | null;
+    sort_order: number;
+  }>;
+};
+
 export async function duplicateProjectImpl(projectId: string): Promise<ActionResult> {
-  const parsedId = uuidSchema.safeParse(projectId);
-  if (!parsedId.success) return { ok: false, error: "Invalid project identifier." };
-
-  const { supabase, user } = await requireAuthUser();
-  if (!user) return { ok: false, error: "You must be signed in." };
-
-  const [{ data: profile }, { count: activeCount }, { data: source, error: lookupError }] =
-    await Promise.all([
-      supabase.from("profiles").select("plan_tier").eq("id", user.id).maybeSingle(),
-      supabase
-        .from("projects")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", user.id)
-        .neq("status", "completed"),
-      supabase
-        .from("projects")
-        .select(
-          "id, title, client_name, client_email, summary, currency, total_amount, scope_items(title, description, type, sort_order), milestones(title, amount, due_date, sort_order)",
-        )
-        .eq("id", parsedId.data)
-        .eq("user_id", user.id)
-        .maybeSingle(),
-    ]);
-
-  if (lookupError || !source) {
-    return { ok: false, error: "Proposal not found." };
+  // (a) Authenticate via supabase.auth.getUser() and (b) verify project ownership first.
+  const ownership = await requireOwnedProject<DuplicateSourceRow>(projectId, {
+    select:
+      "id, title, client_name, client_email, summary, currency, total_amount, scope_items(title, description, type, sort_order), milestones(title, amount, due_date, sort_order)",
+    notFoundMessage: "Proposal not found.",
+  });
+  if (!ownership.ok) {
+    return { ok: false, status: ownership.status, error: ownership.error };
   }
+
+  const { supabase, user, project: source } = ownership;
+
+  const [{ data: profile }, { count: activeCount }] = await Promise.all([
+    supabase.from("profiles").select("plan_tier").eq("id", user.id).maybeSingle(),
+    supabase
+      .from("projects")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", user.id)
+      .neq("status", "completed"),
+  ]);
 
   if (!canCreateActiveProject(profile?.plan_tier, activeCount ?? 0)) {
     return {

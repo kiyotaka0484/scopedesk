@@ -1,3 +1,4 @@
+// AUTH: public by design (no-login client sign-off); capability = 128-bit unguessable slug + rate limit (10/m) + Zod + atomic status='sent' lock guard
 import { revalidatePath } from "next/cache";
 import { after, NextResponse, type NextRequest } from "next/server";
 
@@ -58,6 +59,8 @@ export async function POST(
     );
   }
 
+  // Service role needed: anonymous portal clients have no auth session, and database triggers block
+  // end-user JWTs from setting locked_at, approved_at, approved_by_name, or signed_document_hash.
   const admin = createAdminClient();
   if (!admin) {
     return NextResponse.json(
@@ -68,7 +71,7 @@ export async function POST(
 
   const { data: project, error: lookupError } = await admin
     .from("projects")
-    .select("id, title, summary, total_amount, currency, status, locked_at")
+    .select("id, public_slug, title, summary, total_amount, currency, status, locked_at")
     .eq("public_slug", parsedSlug.data)
     .maybeSingle();
 
@@ -77,7 +80,7 @@ export async function POST(
     return NextResponse.json({ ok: false, error: "Could not verify proposal." }, { status: 500 });
   }
 
-  if (!project) {
+  if (!project || project.public_slug !== parsedSlug.data) {
     return NextResponse.json({ ok: false, error: "Proposal not found." }, { status: 404 });
   }
 
@@ -114,6 +117,7 @@ export async function POST(
   const documentHash = computeSha256Hex(canonicalSnapshot);
 
   const now = new Date().toISOString();
+  // Service role needed: locks proposal approval fields; strictly scoped to id + unique public_slug + status='sent' + locked_at IS NULL.
   const { data: updated, error: updateError } = await admin
     .from("projects")
     .update({
@@ -124,6 +128,7 @@ export async function POST(
       signed_document_hash: documentHash,
     })
     .eq("id", project.id)
+    .eq("public_slug", parsedSlug.data)
     .eq("status", "sent")
     .is("locked_at", null)
     .select("id, status, approved_by_name, approved_at, locked_at, signed_document_hash")

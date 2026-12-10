@@ -1,3 +1,4 @@
+// AUTH: CRON_SECRET bearer token verified with SHA-256 timingSafeEqual
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
@@ -35,6 +36,8 @@ async function handleCleanup(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "Unauthorized." }, { status: 401 });
   }
 
+  // Service role needed: purges expired temporary sandboxes across users via auth.admin.deleteUser
+  // (strictly restricted in cleanupExpiredDemoUsers to profiles.is_demo = true AND older than DEMO_TTL_MS).
   const admin = createAdminClient();
   if (!admin) {
     return NextResponse.json(

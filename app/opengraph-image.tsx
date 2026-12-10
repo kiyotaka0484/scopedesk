@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 
-export const alt = "ScopeDesk — Client Proposals, Scope-Creep Shield & Approval Portals";
+export const alt = "ScopeDesk — Client Proposals, Scope-Creep Shield and Approval Portals";
 export const size = {
   width: 1200,
   height: 630,
@@ -59,7 +59,7 @@ export default function OpenGraphImage() {
               fontWeight: 600,
             }}
           >
-            Proposals &middot; Scope-Creep Shield &middot; Audit-Grade Approvals
+            Proposals · Scope-Creep Shield · Audit-Grade Approvals
           </div>
 
           <div
@@ -98,7 +98,7 @@ export default function OpenGraphImage() {
         >
           <span>No-login client portal</span>
           <span>SHA-256 signature certificate</span>
-          <span>Free &amp; Pro plans</span>
+          <span>Free and Pro plans</span>
         </div>
       </div>
     ),

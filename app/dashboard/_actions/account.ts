@@ -63,6 +63,8 @@ export async function resetDemoWorkspaceImpl(): Promise<ActionResult> {
     };
   }
 
+  // Service role needed: resets locked demo projects (blocked for end-user JWTs by scope-lock triggers)
+  // and re-seeds audit_events / signed_document_hash for this verified is_demo user only.
   const admin = createAdminClient();
   if (!admin) {
     return { ok: false, error: "Demo workspace reset is unavailable on this deployment." };
@@ -165,6 +167,8 @@ export async function toggleDemoPlanImpl(input: {
     };
   }
 
+  // Service role needed: profiles.plan_tier is excluded from authenticated UPDATE grants;
+  // strictly scoped to id = user.id AND is_demo = true.
   const admin = createAdminClient();
   if (!admin) {
     return {
@@ -173,6 +177,7 @@ export async function toggleDemoPlanImpl(input: {
     };
   }
 
+  // Service role needed: updates simulated plan_tier only for this verified demo sandbox row.
   const { data: updated, error } = await admin
     .from("profiles")
     .update({ plan_tier: parsed.data.targetTier })

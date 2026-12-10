@@ -15,21 +15,24 @@ ScopeDesk is built on **Next.js 16.5 (App Router + Cache Components)**, **Supaba
 
 ## 2. Database Security Model & Scope-Lock Triggers
 
+> For the complete table reference, RLS policies, column-level grants, `SECURITY DEFINER` RPCs, and foreign key index matrix, see **[`docs/DATABASE.md`](DATABASE.md)**.
+
 | Table | `anon` Access | `authenticated` Access | `service_role` Access |
 | --- | --- | --- | --- |
 | `profiles` | None | `SELECT` own row; `UPDATE (full_name, agency_name, brand_color, currency)` only | Full (webhooks, demo seeding) |
 | `projects` | None (`get_public_project` RPC only) | CRUD own rows (blocked on locked terms by trigger) | Full (client signature lock) |
 | `scope_items` | None | CRUD on own unlocked projects; toggle `is_completed` / reorder when locked | Full |
 | `milestones` | None | CRUD on own unlocked projects; update `status` / reorder when locked | Full |
-| `change_orders` | None | Create `agency` pending orders; quote client requests; delete pending | Full (client decision & request) |
+| `change_orders` | None | Create `agency` pending orders; quote client requests; revise declined; delete pending | Full (client decision & request) |
 | `audit_events` | None | `SELECT` on own projects | Insert-only audit trail |
 | `stripe_events` | None | None | Insert/delete idempotency log |
+| `contact_messages` | None | None | Insert public `/contact` messages |
 
-### Database Triggers (`supabase/schema.sql`)
+### Database Triggers (`database/schema.sql`)
 
 - **`guard_project_integrity()`**: Prevents end-user JWTs from modifying `locked_at`, `approved_at`, `approved_by_name`, or `signed_document_hash`, and blocks edits to `title`, `summary`, `total_amount`, `currency`, or `public_slug` once `locked_at IS NOT NULL`.
-- **`guard_locked_scope()`**: Freezes `scope_items` (`title`, `description`, `type`) and `milestones` (`title`, `amount`, `due_date`) once the parent project is locked, while still allowing the agency to check off deliverables and advance milestone payment statuses.
-- **`guard_change_order_integrity()`**: Prevents end-user JWTs from approving/rejecting change orders or altering decided change orders.
+- **`guard_locked_scope_items()` & `guard_locked_milestones()`**: Dedicated per-table triggers freezing `scope_items` (`title`, `description`, `type`) and `milestones` (`title`, `amount`, `due_date`) once the parent project is locked, while still allowing the agency to check off deliverables and advance milestone payment statuses.
+- **`guard_change_order_integrity()`**: Prevents end-user JWTs from approving/rejecting change orders, validates `supersedes_id` revisions, and blocks altering decided change orders.
 
 ---
 

@@ -8,8 +8,8 @@ This guide walks through installing, configuring, building, and operating **Scop
 
 | Requirement | Version / Notes |
 | --- | --- |
-| **Node.js** | **22 LTS** recommended (matches `.github/workflows/ci.yml` and `Dockerfile`; minimum `20.9+` required by Next.js 16) |
-| **npm** | **10+** (ships with Node.js 22; `package-lock.json` is committed for reproducible `npm ci` installs) |
+| **Node.js** | **22 LTS** (`>=22.0.0`, pinned in `.nvmrc` = `22`, `package.json` `engines`, `.github/workflows/ci.yml`, and `Dockerfile`) |
+| **npm** | **10+** (`>=10`, pinned in `package.json` `engines`; `package-lock.json` and exact pinned `package.json` versions ensure reproducible `npm ci` installs) |
 | **Supabase Project** | Free or Pro project on [supabase.com](https://supabase.com) (PostgreSQL 15+ with Supabase Auth) |
 | **Docker** *(Docker target only)* | Docker Engine 24+ and Docker Compose v2 (`docker compose`) |
 | **Optional Services** | Stripe (Pro subscriptions), Resend (transactional email), OpenAI or Google Gemini (live AI drafting), Upstash Redis REST (distributed rate limiting) |
@@ -102,18 +102,24 @@ Copy `.env.example` to `.env.local` (for local/Docker/VPS) or configure the vari
 
 ## 4. Supabase & Database Initialization
 
-ScopeDesk ships identical, idempotent SQL files in both `database/` (standard archive path) and `supabase/` (Supabase CLI path), kept byte-for-byte in sync via `npm run check:schema`:
+> **Canonical SQL execution order:**
+> 1. **Run [`database/schema.sql`](database/schema.sql) first** — this is the single canonical, idempotent schema file that creates all 8 tables, enums, indexes, RLS policies, column grants, scope-lock triggers, and RPCs from scratch. *(The copies at `supabase/schema.sql` and `supabase/migrations/0001_init.sql` exist solely for Supabase CLI compatibility and are kept byte-for-byte identical by `npm run check:schema`.)*
+> 2. **Optionally run [`database/seed.sql`](database/seed.sql) second** (after creating your first user account) if you want sample proposals inside your own non-demo workspace. *(Mirrored identically at `supabase/seed.sql`.)*
 
-- **Full schema**: `database/schema.sql`, `supabase/schema.sql`, and `supabase/migrations/0001_init.sql`
-- **Optional sample seed**: `database/seed.sql` and `supabase/seed.sql`
+### Step 4.1 — Create a Supabase Project & Gather Variables Needed Before First Build
 
-### Step 4.1 — Create a Supabase Project
-1. Sign in to [app.supabase.com](https://app.supabase.com) and create a new project.
-2. Choose a database region close to your application server (VPS / Docker host / Vercel Function Region).
-3. Under **Project Settings → API**, copy:
-   - **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`
-   - **anon / public key** → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-   - **service_role key** → `SUPABASE_SERVICE_ROLE_KEY` *(server-only; never expose in client code)*
+Before running your **first production build** (`npm run build` or `docker compose --env-file .env.local up -d --build`), create a Supabase project and collect these three credentials:
+
+1. Sign in to [supabase.com/dashboard](https://supabase.com/dashboard) and create a new project in a region close to your application server (VPS / Docker host / Vercel Function Region).
+2. Open **Project Settings → Data API** (or **Project Settings → API** on classic dashboard) and **Project Settings → API Keys** to copy each variable:
+
+| Variable | Needed Before First Build? | Where to Find in Supabase Dashboard |
+| --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | **Yes (build-time + runtime)** | **Project Settings → Data API** → **Project URL** (`https://<project-ref>.supabase.co`) |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | **Yes (build-time + runtime)** | **Project Settings → API Keys** → **`anon` / `public`** key (or Publishable key) |
+| `SUPABASE_SERVICE_ROLE_KEY` | **Runtime (server-only)** | **Project Settings → API Keys** → **`service_role` / Secret** key *(never expose in client code or `NEXT_PUBLIC_*`)* |
+
+> See [`docs/DATABASE.md`](docs/DATABASE.md) for the complete table, RLS policy, grant, RPC, trigger, and foreign-key index reference.
 
 ### Step 4.2 — Apply the Database Schema
 Choose **either** option (both produce the exact same database):
@@ -247,12 +253,25 @@ crontab -e
 
 ScopeDesk includes a multi-stage `Dockerfile` (Node.js 22 Alpine, `tini` signal handling, non-root `nextjs` user, `/api/health` JSON healthcheck), `.dockerignore`, and `docker-compose.yml` (external `${ENV_FILE:-.env.local}` configuration, persistent `scopedesk_next_cache` volume for Next.js cache storage, and bounded JSON log rotation).
 
-### 6.1 — Using Docker Compose (Recommended)
+### 6.1 — Build-Time vs Runtime-Only Environment Variables
+
+Next.js statically inlines every `NEXT_PUBLIC_*` variable into the browser JavaScript bundle **during `docker build`**. Server secrets are read only at **container runtime**.
+
+| Phase | Variables | Notes |
+| --- | --- | --- |
+| **BUILD time (required as `build.args` / `--build-arg`)** | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_COMPANY_NAME`, `NEXT_PUBLIC_SUPPORT_EMAIL`, `NEXT_PUBLIC_LEGAL_JURISDICTION` | Passing `--env-file .env.local` to `docker compose` feeds all six `NEXT_PUBLIC_*` variables into `build.args` automatically. |
+| **RUNTIME only (`env_file` / container environment)** | `SUPABASE_SERVICE_ROLE_KEY`, `AUDIT_SALT`, `CRON_SECRET`, `ENABLE_DEMO_LOGIN`, `AI_PROVIDER`, `AI_API_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`, `CONTACT_EMAIL`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE_ID`, `STRIPE_PRO_ANNUAL_PRICE_ID`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Never bake server secrets into `Dockerfile` `ARG`s or image layers; supply them at runtime via `.env.local` or your orchestrator's secret store. |
+
+> **What happens if a `NEXT_PUBLIC_*` variable is missing at build time?**
+> - If `NEXT_PUBLIC_SUPABASE_URL` or `NEXT_PUBLIC_SUPABASE_ANON_KEY` is omitted during `docker build`, the compiled client bundle will contain empty/placeholder Supabase credentials even if you supply those variables later at container runtime — browser auth and portal hydration will fail, and production server startup (`instrumentation.ts`) will exit fast if the runtime env is also missing.
+> - If `NEXT_PUBLIC_APP_URL` or legal identity vars (`NEXT_PUBLIC_COMPANY_NAME`, `NEXT_PUBLIC_SUPPORT_EMAIL`, `NEXT_PUBLIC_LEGAL_JURISDICTION`) are omitted at build time, links/metadata will fall back to `http://localhost:3000` and neutral operator text until you rebuild the image with the updated values.
+
+### 6.2 — Using Docker Compose (Recommended)
 ```bash
 cp .env.example .env.local
-# Edit .env.local with your real Supabase, NEXT_PUBLIC_APP_URL, and optional keys
+# Edit .env.local with your real Supabase, NEXT_PUBLIC_APP_URL, legal identity, and optional keys
 
-# Pass --env-file so Docker Compose injects NEXT_PUBLIC_* build args AND runtime env_file
+# Pass --env-file so Docker Compose injects ALL NEXT_PUBLIC_* build args AND runtime env_file
 docker compose --env-file .env.local up -d --build
 
 # Check container health and logs
@@ -261,7 +280,7 @@ docker compose logs -f scopedesk
 curl -s http://localhost:3000/api/health   # {"ok":true,"db":true}
 ```
 
-### 6.2 — Using Plain Docker CLI
+### 6.3 — Using Plain Docker CLI
 ```bash
 docker build \
   --build-arg NEXT_PUBLIC_SUPABASE_URL="https://your-project-id.supabase.co" \

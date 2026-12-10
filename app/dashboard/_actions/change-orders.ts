@@ -1,5 +1,6 @@
 import "server-only";
 
+import { requireOwnedProject } from "@/lib/auth/require-owned-project";
 import { canAddOrQuoteChangeOrder, FREE_MAX_CHANGE_ORDERS_PER_PROJECT } from "@/lib/plans";
 import {
   canCreateProjectChangeOrder,
@@ -17,14 +18,21 @@ import {
   type QuoteChangeOrderInput,
   type ReviseChangeOrderInput,
 } from "@/lib/validations";
+import type { ProjectStatus } from "@/types/database";
 
 import {
   invalidateWorkspace,
   recordDashboardAuditEvent,
-  requireAuthUser,
   resolveAgencyActorName,
   type ActionResult,
 } from "./shared";
+
+type OwnedChangeOrderProject = {
+  id: string;
+  status: ProjectStatus;
+  currency: string;
+  public_slug: string;
+};
 
 export async function createChangeOrderImpl(
   input: CreateChangeOrderInput,
@@ -38,29 +46,28 @@ export async function createChangeOrderImpl(
     };
   }
 
-  const { supabase, user } = await requireAuthUser();
-  if (!user) return { ok: false, error: "You must be signed in." };
-
   const { projectId, title, description, addedAmount, addedDays } = parsed.data;
 
-  const [{ data: project }, { data: profile }, { data: existingOrders }] = await Promise.all([
-    supabase
-      .from("projects")
-      .select("id, status, currency, public_slug")
-      .eq("id", projectId)
-      .eq("user_id", user.id)
-      .maybeSingle(),
+  // (a) Authenticate via supabase.auth.getUser() and (b) verify project ownership first.
+  const ownership = await requireOwnedProject<OwnedChangeOrderProject>(projectId, {
+    select: "id, status, currency, public_slug",
+  });
+  if (!ownership.ok) {
+    return { ok: false, status: ownership.status, error: ownership.error };
+  }
+
+  const { supabase, user, project } = ownership;
+  const coGate = canCreateProjectChangeOrder(project.status);
+  if (!coGate.ok) return { ok: false, error: coGate.error };
+
+  const [{ data: profile }, { data: existingOrders }] = await Promise.all([
     supabase
       .from("profiles")
       .select("plan_tier, agency_name, full_name")
       .eq("id", user.id)
       .maybeSingle(),
-    supabase.from("change_orders").select("id, status").eq("project_id", projectId),
+    supabase.from("change_orders").select("id, status").eq("project_id", project.id),
   ]);
-
-  if (!project) return { ok: false, error: "Project not found." };
-  const coGate = canCreateProjectChangeOrder(project.status);
-  if (!coGate.ok) return { ok: false, error: coGate.error };
 
   if (!canAddOrQuoteChangeOrder(profile?.plan_tier, existingOrders ?? [])) {
     return {
@@ -90,6 +97,7 @@ export async function createChangeOrderImpl(
     return { ok: false, error: error?.message || "Could not create change order." };
   }
 
+  // (c) Only after ownership verification and successful write, record audit event.
   await recordDashboardAuditEvent("[create-change-order:audit]", {
     projectId: project.id,
     eventType: "change_quoted",
@@ -120,28 +128,28 @@ export async function quoteChangeOrderImpl(
     };
   }
 
-  const { supabase, user } = await requireAuthUser();
-  if (!user) return { ok: false, error: "You must be signed in." };
-
   const { changeOrderId, projectId, addedAmount, addedDays } = parsed.data;
-  const [{ data: project }, { data: profile }, { data: existingOrders }] = await Promise.all([
-    supabase
-      .from("projects")
-      .select("id, status, currency, public_slug")
-      .eq("id", projectId)
-      .eq("user_id", user.id)
-      .maybeSingle(),
+
+  // (a) Authenticate via supabase.auth.getUser() and (b) verify project ownership first.
+  const ownership = await requireOwnedProject<OwnedChangeOrderProject>(projectId, {
+    select: "id, status, currency, public_slug",
+  });
+  if (!ownership.ok) {
+    return { ok: false, status: ownership.status, error: ownership.error };
+  }
+
+  const { supabase, user, project } = ownership;
+  const coGate = canCreateProjectChangeOrder(project.status);
+  if (!coGate.ok) return { ok: false, error: coGate.error };
+
+  const [{ data: profile }, { data: existingOrders }] = await Promise.all([
     supabase
       .from("profiles")
       .select("plan_tier, agency_name, full_name")
       .eq("id", user.id)
       .maybeSingle(),
-    supabase.from("change_orders").select("id, status").eq("project_id", projectId),
+    supabase.from("change_orders").select("id, status").eq("project_id", project.id),
   ]);
-
-  if (!project) return { ok: false, error: "Project not found." };
-  const coGate = canCreateProjectChangeOrder(project.status);
-  if (!coGate.ok) return { ok: false, error: coGate.error };
 
   if (
     !canAddOrQuoteChangeOrder(profile?.plan_tier, existingOrders ?? [], {
@@ -164,7 +172,7 @@ export async function quoteChangeOrderImpl(
       requested_by: "agency",
     })
     .eq("id", changeOrderId)
-    .eq("project_id", projectId)
+    .eq("project_id", project.id)
     .eq("status", "pending")
     .select("id, title")
     .maybeSingle();
@@ -174,6 +182,7 @@ export async function quoteChangeOrderImpl(
     return { ok: false, error: error?.message || "Could not send quote to client." };
   }
 
+  // (c) Only after ownership verification and successful write, record audit event.
   await recordDashboardAuditEvent("[quote-change-order:audit]", {
     projectId: project.id,
     eventType: "change_quoted",
@@ -188,7 +197,7 @@ export async function quoteChangeOrderImpl(
     },
   });
 
-  invalidateWorkspace(user.id, { projectId, publicSlug: project.public_slug });
+  invalidateWorkspace(user.id, { projectId: project.id, publicSlug: project.public_slug });
   return { ok: true };
 }
 
@@ -204,18 +213,21 @@ export async function reviseChangeOrderImpl(
     };
   }
 
-  const { supabase, user } = await requireAuthUser();
-  if (!user) return { ok: false, error: "You must be signed in." };
-
   const { projectId, supersedesId, title, description, addedAmount, addedDays } = parsed.data;
 
-  const [{ data: project }, { data: profile }, { data: existingOrders }] = await Promise.all([
-    supabase
-      .from("projects")
-      .select("id, status, currency, public_slug")
-      .eq("id", projectId)
-      .eq("user_id", user.id)
-      .maybeSingle(),
+  // (a) Authenticate via supabase.auth.getUser() and (b) verify project ownership first.
+  const ownership = await requireOwnedProject<OwnedChangeOrderProject>(projectId, {
+    select: "id, status, currency, public_slug",
+  });
+  if (!ownership.ok) {
+    return { ok: false, status: ownership.status, error: ownership.error };
+  }
+
+  const { supabase, user, project } = ownership;
+  const coGate = canCreateProjectChangeOrder(project.status);
+  if (!coGate.ok) return { ok: false, error: coGate.error };
+
+  const [{ data: profile }, { data: existingOrders }] = await Promise.all([
     supabase
       .from("profiles")
       .select("plan_tier, agency_name, full_name")
@@ -224,12 +236,8 @@ export async function reviseChangeOrderImpl(
     supabase
       .from("change_orders")
       .select("id, status, supersedes_id")
-      .eq("project_id", projectId),
+      .eq("project_id", project.id),
   ]);
-
-  if (!project) return { ok: false, error: "Project not found." };
-  const coGate = canCreateProjectChangeOrder(project.status);
-  if (!coGate.ok) return { ok: false, error: coGate.error };
 
   const orders = existingOrders ?? [];
   const targetValidation = validateChangeOrderRevisionTarget(orders, supersedesId);
@@ -268,6 +276,7 @@ export async function reviseChangeOrderImpl(
     return { ok: false, error: error?.message || "Could not create revised change order." };
   }
 
+  // (c) Only after ownership verification and successful write, record audit event.
   await recordDashboardAuditEvent("[revise-change-order:audit]", {
     projectId: project.id,
     eventType: "change_quoted",
@@ -297,19 +306,17 @@ export async function deleteChangeOrderImpl(
     return { ok: false, error: "Invalid change order identifier." };
   }
 
-  const { supabase, user } = await requireAuthUser();
-  if (!user) return { ok: false, error: "You must be signed in." };
-
-  const { data: project } = await supabase
-    .from("projects")
-    .select("id, status, public_slug")
-    .eq("id", parsedProj.data)
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (!project) {
-    return { ok: false, error: "Project not found." };
+  // (a) Authenticate via supabase.auth.getUser() and (b) verify project ownership first.
+  const ownership = await requireOwnedProject<{
+    id: string;
+    status: ProjectStatus;
+    public_slug: string;
+  }>(parsedProj.data, { select: "id, status, public_slug" });
+  if (!ownership.ok) {
+    return { ok: false, status: ownership.status, error: ownership.error };
   }
+
+  const { supabase, user, project } = ownership;
 
   if (project.status === "completed") {
     return { ok: false, error: COMPLETED_CHANGE_ORDER_REASON };
@@ -319,7 +326,7 @@ export async function deleteChangeOrderImpl(
     .from("change_orders")
     .delete()
     .eq("id", parsedCo.data)
-    .eq("project_id", parsedProj.data)
+    .eq("project_id", project.id)
     .eq("status", "pending");
 
   if (error) {
@@ -328,7 +335,7 @@ export async function deleteChangeOrderImpl(
   }
 
   invalidateWorkspace(user.id, {
-    projectId: parsedProj.data,
+    projectId: project.id,
     publicSlug: project.public_slug,
   });
   return { ok: true };

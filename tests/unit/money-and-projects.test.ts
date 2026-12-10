@@ -57,12 +57,37 @@ describe("money and project calculations", () => {
     expect(deliverableProgress([])).toEqual({ done: 0, total: 0, percent: 0 });
   });
 
-  it("generates valid unguessable public slugs", () => {
+  it("generates 128-bit unbiased public slugs with readable prefix, valid charset, and uniqueness", () => {
     const slugA = generatePublicSlug("Brand Identity Refresh!");
     const slugB = generatePublicSlug("Brand Identity Refresh!");
     expect(publicSlugSchema.safeParse(slugA).success).toBe(true);
     expect(publicSlugSchema.safeParse(slugB).success).toBe(true);
     expect(slugA).not.toBe(slugB);
+    expect(slugA.startsWith("brand-identity-refresh-")).toBe(true);
+
+    // Suffix is fixed-width 25-char lowercase base36 encoding a 128-bit CSPRNG integer (36^25 > 2^128)
+    const suffixA = slugA.slice("brand-identity-refresh-".length);
+    expect(suffixA).toMatch(/^[a-z0-9]{25}$/);
+    expect(Math.log2(36) * suffixA.length).toBeGreaterThanOrEqual(128);
+
+    // Fallback prefix when title has no ASCII letters/digits, and long titles stay within schema bounds
+    const emptySlug = generatePublicSlug("!!!   ");
+    expect(emptySlug).toMatch(/^proposal-[a-z0-9]{25}$/);
+    expect(publicSlugSchema.safeParse(emptySlug).success).toBe(true);
+
+    const longSlug = generatePublicSlug("A".repeat(200));
+    expect(longSlug.length).toBeLessThanOrEqual(66);
+    expect(publicSlugSchema.safeParse(longSlug).success).toBe(true);
+
+    // Backwards compatibility: legacy 10-char suffix slugs remain valid
+    expect(publicSlugSchema.safeParse("brand-refresh-k3j9x2mq1a").success).toBe(true);
+
+    // Uniqueness across 1,000 generated slugs
+    const generated = new Set<string>();
+    for (let i = 0; i < 1000; i += 1) {
+      generated.add(generatePublicSlug("Website Redesign"));
+    }
+    expect(generated.size).toBe(1000);
   });
 
   it("formats currencies and UTC timestamps reliably", () => {

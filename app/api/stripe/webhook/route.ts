@@ -1,3 +1,4 @@
+// AUTH: Stripe HMAC webhook signature verified via stripe.webhooks.constructEvent + stripe_events idempotency
 import { NextResponse, type NextRequest } from "next/server";
 import type Stripe from "stripe";
 
@@ -55,6 +56,8 @@ async function updatePlanForTarget(params: {
   subscriptionStatus: SubscriptionStatus | null;
   currentPeriodEnd?: string | null;
 }) {
+  // Service role needed: Stripe webhooks carry no user session and profiles.plan_tier / subscription_status
+  // are excluded from authenticated UPDATE grants.
   const admin = createAdminClient();
   if (!admin) throw new Error("SUPABASE_SERVICE_ROLE_KEY is missing");
 
@@ -74,12 +77,14 @@ async function updatePlanForTarget(params: {
 
   if (params.userId) {
     if (params.customerId) basePayload.stripe_customer_id = params.customerId;
+    // Service role needed: updates subscription state scoped to the single verified profile primary key (id).
     const { error } = await admin.from("profiles").update(basePayload).eq("id", params.userId);
     if (error) throw error;
     return;
   }
 
   if (params.customerId) {
+    // Service role needed: updates subscription state scoped to the single UNIQUE stripe_customer_id row.
     const { error } = await admin
       .from("profiles")
       .update(basePayload)
@@ -90,6 +95,7 @@ async function updatePlanForTarget(params: {
 
 export async function POST(request: NextRequest) {
   const stripe = createStripeClient();
+  // Service role needed: stripe_events revokes all anon/authenticated access for webhook idempotency tracking.
   const admin = createAdminClient();
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim() ?? "";
 
@@ -121,7 +127,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Insert-first idempotency guard.
+  // Service role needed: insert-first idempotency guard keyed by unique Stripe event.id PK.
   const { error: idempotencyError } = await admin
     .from("stripe_events")
     .insert({ id: event.id, event_type: event.type });
@@ -189,6 +195,7 @@ export async function POST(request: NextRequest) {
         const invoice = event.data.object as Stripe.Invoice;
         const customerId = customerIdOf(invoice.customer);
         if (customerId) {
+          // Service role needed: sets past_due grace status scoped to the single UNIQUE stripe_customer_id row.
           const { error } = await admin
             .from("profiles")
             .update({ subscription_status: "past_due" })
@@ -219,7 +226,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ ok: true, received: true });
   } catch (err) {
-    // Roll back idempotency marker so Stripe can retry failed processing.
+    // Service role needed: roll back only this failed event.id PK so Stripe can retry delivery.
     await admin.from("stripe_events").delete().eq("id", event.id);
     console.error("[stripe:webhook:handle]", err);
     return NextResponse.json(

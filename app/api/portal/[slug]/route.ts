@@ -1,3 +1,4 @@
+// AUTH: public by design (no-login client read); capability = 128-bit unguessable slug via SECURITY DEFINER get_public_project (excludes drafts)
 import { NextResponse, type NextRequest } from "next/server";
 
 import { isSupabaseConfigured } from "@/lib/env";

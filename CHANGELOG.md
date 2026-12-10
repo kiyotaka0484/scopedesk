@@ -2,6 +2,25 @@
 
 All notable changes to ScopeDesk are documented in this file.
 
+## [1.6.1] - 2026-12-10 (Phase 13 — Marketplace Audit Hardening & Security Visibility)
+### Security & Authorization
+- **128-bit unbiased capability slugs (`lib/projects.ts`)**: Upgraded `generatePublicSlug` from 10 modulo-reduced bytes to 16 CSPRNG bytes (128 bits) encoded bijectively via `BigInt` into a 25-character lowercase base36 suffix with zero modulo bias; widened `publicSlugSchema` and `projects_public_slug_check` (`^[a-z0-9][a-z0-9-]{7,119}$`) across `database/schema.sql`, `supabase/schema.sql`, and `supabase/migrations/0001_init.sql` while keeping legacy slugs valid.
+- **Explicit authorization visibility (`// AUTH:`)**: Added one-line `// AUTH:` guard declarations at the top of every `app/api/**/route.ts` and above every exported Server Action in `app/dashboard/actions.ts` and `app/(auth)/actions.ts`, enforced by automated unit tests (`tests/unit/security-auth-guards.test.ts`).
+- **Ownership-first guard (`lib/auth/require-owned-project.ts`)**: Extracted shared `requireOwnedProject(projectId)` enforcing `(a) supabase.auth.getUser()`, `(b) user-scoped ownership query (id + user_id)`, and `(c) only then any mutation or service-role audit call`, with mocked non-owner regression tests proving `404` rejection and zero `createAdminClient()` calls.
+- **Scoped service-role & portal relationship hardening**: Documented why service role is required above every `createAdminClient()` call, added explicit `.eq("public_slug", ...)` / `.eq("is_demo", true)` scoping where applicable, explicitly verified `existingOrder.project_id === project.id` in `POST /api/portal/[slug]/change-orders/[orderId]/decision` and `project.public_slug === slug` in `approve`, and added unit tests covering mismatched `orderId` rejection and `cleanupExpiredDemoUsers` (`is_demo = true` + `DEMO_TTL_MS`) filtering.
+
+### Fixed & Refactored
+- **Metadata titles & Open Graph copy**: Removed ampersands (`&` / `&amp;`) from `<title>`, metadata strings, and `app/opengraph-image.tsx` (`"and"` used instead).
+- **Low-risk duplication cleanup**: Extracted shared `PASSWORD_MAX_LENGTH` and `confirmPasswordField` constants in `lib/validations.ts` and shared `readFormString()` helper in `lib/form-data.ts` used by `app/(auth)/actions.ts`.
+
+### Dependencies, Build Reproducibility & Documentation
+- **Exact dependency pinning & Node 22 constraints**: Pinned every `dependencies` and `devDependencies` version in `package.json` to exact installed versions from `package-lock.json`, added `"engines": { "node": ">=22.0.0", "npm": ">=10" }` and `.nvmrc` (`22`), and verified `npm ci`.
+- **Documentation upgrades**: Added `docs/DATABASE.md` (full tables, RLS, column grants, `SECURITY DEFINER` RPCs, triggers, parameterized-SQL verification, and foreign-key index matrix enforced by `tests/unit/schema-fk-indexes.test.ts`), added **"Security Model at a Glance"** to `README.md` and `SECURITY.md`, and expanded `HowToSetup.md` with canonical SQL ordering, Supabase pre-build credential paths, and Docker build-time vs runtime variable guidance.
+- **Dependency audit recorded (`2026-12-10`)**:
+  - `npm audit`: `found 0 vulnerabilities` (`0` critical, `0` high, `0` moderate, `0` low across 574 packages)
+  - `npm audit --omit=dev`: `found 0 vulnerabilities` (`0` critical, `0` high, `0` moderate, `0` low)
+  - `npm ls next react`: single deduplicated `next@16.5.1` and `react@19.3.1` across the dependency tree.
+
 ## [1.6.0] - 2026-12-09 (Phases 11–12 & Commercial Packaging)
 ### Fixed
 - **Locked milestone status regression (PostgreSQL `42703`)**: Split `guard_locked_scope()` into dedicated per-table triggers `guard_locked_scope_items()` and `guard_locked_milestones()`, and added structured server-side error logging + safe error code mapping in `updateMilestoneStatusAction`.

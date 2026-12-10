@@ -17,6 +17,7 @@ function generateDemoEmail() {
 }
 
 export async function countLiveDemoUsers(admin: AdminClient): Promise<number> {
+  // Service role needed: counts active temporary sandboxes across users to enforce DEMO_MAX_LIVE_USERS.
   const { count, error } = await admin
     .from("profiles")
     .select("id", { count: "exact", head: true })
@@ -44,6 +45,7 @@ export async function provisionDemoLogin(
 ) {
   const email = generateDemoEmail();
 
+  // Service role needed: auth.admin.createUser creates a passwordless temporary demo user before any session exists.
   const { data: created, error: createError } = await admin.auth.admin.createUser({
     email,
     email_confirm: true,
@@ -63,6 +65,7 @@ export async function provisionDemoLogin(
   try {
     // Seed the workspace and mint+verify the one-time login token in parallel.
     const seedPromise = seedDemoWorkspace(admin, userId);
+    // Service role needed: auth.admin.generateLink mints a single-use server-side OTP for the freshly created demo user.
     const linkAndVerifyPromise = admin.auth.admin
       .generateLink({
         type: "magiclink",
@@ -82,17 +85,27 @@ export async function provisionDemoLogin(
     const [, tokenHash] = await Promise.all([seedPromise, linkAndVerifyPromise]);
     return { userId, email, tokenHash };
   } catch (err) {
+    // Service role needed: rolls back only the freshly provisioned demo userId if seeding or OTP verification fails.
     await admin.auth.admin.deleteUser(userId).catch(() => {});
     throw err;
   }
 }
 
+/**
+ * Deletes expired temporary demo sandboxes.
+ *
+ * Strictly restricted to `profiles.is_demo = true` AND `created_at < cutoff`
+ * (older than `DEMO_TTL_MS`, default 24 hours). Never queries or deletes real
+ * non-demo user accounts.
+ */
 export async function cleanupExpiredDemoUsers(
   admin: AdminClient,
   maxAgeMs = DEMO_TTL_MS,
 ) {
   const cutoff = new Date(Date.now() - maxAgeMs).toISOString();
 
+  // Service role needed: scheduled cron queries across expired temporary sandboxes;
+  // strictly filtered to is_demo = true AND created_at < cutoff (older than DEMO_TTL_MS).
   const { data: expired, error } = await admin
     .from("profiles")
     .select("id")
@@ -114,16 +127,19 @@ export async function cleanupExpiredDemoUsers(
     const chunk = targets.slice(i, i + CHUNK_SIZE);
     const results = await Promise.allSettled(
       chunk.map(async ({ id }) => {
+        // Service role needed: auth.admin.deleteUser removes the expired demo user (cascading profile + projects).
         const { error: deleteError } = await admin.auth.admin.deleteUser(id);
         if (!deleteError) return;
 
         const notFound =
           deleteError.status === 404 || /not found/i.test(deleteError.message);
         if (notFound) {
+          // Service role needed: removes orphaned demo profile row; strictly scoped to id AND is_demo = true.
           const { error: profileDeleteError } = await admin
             .from("profiles")
             .delete()
-            .eq("id", id);
+            .eq("id", id)
+            .eq("is_demo", true);
           if (!profileDeleteError) return;
           throw new Error(profileDeleteError.message);
         }

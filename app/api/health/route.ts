@@ -1,3 +1,4 @@
+// AUTH: public by design (read-only health probe returning { ok, db } with no secrets or PII)
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { connection, NextResponse } from "next/server";
 
@@ -11,6 +12,7 @@ export async function GET() {
   let db = false;
 
   try {
+    // Service role needed (read-only head probe): verifies database reachability without an end-user session.
     const admin = createAdminClient();
     if (admin) {
       const { error } = await admin.from("projects").select("id", { head: true, count: "exact" }).limit(1);

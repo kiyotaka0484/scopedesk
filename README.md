@@ -1,10 +1,37 @@
 # ScopeDesk
 
-**ScopeDesk** (`v1.6.0`) is a commercial-ready B2B Micro-SaaS for freelancers and boutique agencies: **Client Proposals, Scope-Creep Shield, Tamper-Evident Signatures, Paid Change Orders, and a No-Login Client Approval Portal**.
+**ScopeDesk** (`v1.6.1`) is a commercial-ready B2B Micro-SaaS for freelancers and boutique agencies: **Client Proposals, Scope-Creep Shield, Tamper-Evident Signatures, Paid Change Orders, and a No-Login Client Approval Portal**.
 
 Send structured proposals with explicit out-of-scope exclusions, lock signed terms at the PostgreSQL trigger layer once the client approves, compute a canonical JSON SHA-256 Signature Certificate, convert mid-project extras into priced change orders that atomically update milestones, export clean print/PDF scope records, and monetize workspaces with Free & Pro Stripe subscriptions.
 
 > **Complete deployment guide:** See **[`HowToSetup.md`](HowToSetup.md)** for full step-by-step installation instructions across **VPS (systemd + Nginx)**, **Docker / Docker Compose**, and **Vercel**, plus Supabase setup, security/RLS documentation, and live demo reviewer walkthroughs.
+
+---
+
+## Security Model at a Glance
+
+Every API Route Handler (`app/api/**/route.ts`) and Server Action (`app/dashboard/actions.ts`, `app/(auth)/actions.ts`) begins with an explicit `// AUTH:` guard comment enforced by [`tests/unit/security-auth-guards.test.ts`](tests/unit/security-auth-guards.test.ts) and mirrored in [`SECURITY.md`](SECURITY.md).
+
+| Mutating Endpoint / Action | Who May Call It | Authorization & Integrity Guard | Enforced In |
+| --- | --- | --- | --- |
+| `createProjectAction` | Signed-in agency user | `supabase.auth.getUser()`, Zod, RLS (`user_id = auth.uid()`), Free/Pro active project limit | `app/dashboard/actions.ts`, `app/dashboard/_actions/projects.ts` |
+| `updateProjectAction`, `deleteProjectAction`, `updateProjectStatusAction`, `duplicateProjectAction` | Signed-in project owner | `requireOwnedProject(projectId)` (`getUser()` + `id` & `user_id` ownership query), RLS, DB scope-lock triggers, completion & plan guards | `lib/auth/require-owned-project.ts`, `app/dashboard/_actions/projects.ts` |
+| `toggleScopeItemAction`, `updateMilestoneStatusAction` | Signed-in project owner | `requireOwnedProject(projectId)`, RLS, approved/read-only rules, DB lock triggers; service-role audit write runs only after ownership & update succeed | `lib/auth/require-owned-project.ts`, `app/dashboard/_actions/execution.ts` |
+| `createChangeOrderAction`, `quoteChangeOrderAction`, `reviseChangeOrderAction`, `deleteChangeOrderAction` | Signed-in project owner | `requireOwnedProject(projectId)`, RLS, `guard_change_order_integrity`, declined revision check, Free/Pro change-order limit | `lib/auth/require-owned-project.ts`, `app/dashboard/_actions/change-orders.ts` |
+| `updateProfileSettingsAction`, `changePasswordAction` | Signed-in workspace user | `supabase.auth.getUser()`, RLS + column-level `UPDATE` grant, Pro branding guard; password change verifies current password & blocks `is_demo` | `app/dashboard/_actions/account.ts` |
+| `resetDemoWorkspaceAction`, `toggleDemoPlanAction` | Signed-in demo user (`is_demo = true`) | `supabase.auth.getUser()` + `profiles.is_demo === true` (`403` otherwise); `toggleDemoPlanAction` requires Stripe unconfigured & scopes update to `id = user.id AND is_demo = true` | `app/dashboard/_actions/account.ts` |
+| `signOutAction`, `leaveDemoToSignupAction` | Signed-in user | Clears caller's own Supabase Auth session cookie via `supabase.auth.signOut()` | `app/dashboard/_actions/account.ts` |
+| `signInAction`, `signUpAction`, `forgotPasswordAction`, `resetPasswordAction`, `demoSignInAction` | Public (`resetPasswordAction` requires recovery session) | Zod, Terms consent on signup, rate limits on recovery (`5/15m`) & demo (`5/hr` + `200` live cap), non-enumerating recovery response, recovery `getUser()` | `app/(auth)/actions.ts`, `lib/demo/session.ts` |
+| `POST /api/ai/draft-scope` | Signed-in user | `supabase.auth.getUser()` (`401`), per-user+IP rate limit (`20/5m`), Zod validation | `app/api/ai/draft-scope/route.ts` |
+| `POST /api/stripe/checkout` | Signed-in user | `supabase.auth.getUser()` (`401`), per-user+IP rate limit (`10/m`), Zod, server-owned Stripe session | `app/api/stripe/checkout/route.ts` |
+| `POST /api/stripe/webhook` | Stripe servers | Stripe HMAC signature (`constructEvent`), insert-first `stripe_events` idempotency, scoped profile updates | `app/api/stripe/webhook/route.ts` |
+| `GET` / `POST /api/cron/cleanup-demo` | Scheduled cron runner | `Authorization: Bearer <CRON_SECRET>` (`timingSafeEqual`); deletes only `is_demo = true AND created_at < now() - 24h` | `app/api/cron/cleanup-demo/route.ts`, `lib/demo/session.ts` |
+| `POST /api/portal/[slug]/approve` | Client holding capability URL *(public by design)* | 128-bit random capability slug, rate limit (`10/m`), Zod consent, `canApproveProposal`, atomic update (`id + public_slug + status='sent' + locked_at IS NULL`), SHA-256 hash + audit event | `app/api/portal/[slug]/approve/route.ts` |
+| `POST /api/portal/[slug]/change-orders` | Client holding capability URL *(public by design)* | 128-bit random capability slug, rate limit (`10/m`), Zod, `canRequestChangeOrder` (`approved` only), audit event | `app/api/portal/[slug]/change-orders/route.ts` |
+| `POST /api/portal/[slug]/change-orders/[orderId]/decision` | Client holding capability URL *(public by design)* | 128-bit random capability slug, explicit `order.project_id === project.id` verification, rate limit (`15/m`), Zod, `canDecideChangeOrder`, `decide_change_order_atomic` RPC, audit event | `app/api/portal/[slug]/change-orders/[orderId]/decision/route.ts` |
+| `POST /api/contact` | Public visitor *(public by design)* | Per-IP rate limit (`5/10m`), Zod, salted IP hash, write-only insert into `contact_messages` | `app/api/contact/route.ts` |
+
+**Why public portal endpoints require no login:** Clients reviewing proposals have no ScopeDesk accounts so sign-off stays frictionless. Access is guarded by a **128-bit cryptographically random capability URL** (16 CSPRNG bytes encoded bijectively to 25 base36 chars, zero modulo bias; drafts are never exposed), zero direct `anon` table grants (`get_public_project` RPC only), per-IP+slug rate limiting, strict Zod validation, server-side state machines with `order.project_id === project.id` checks, atomic PostgreSQL locks, and append-only SHA-256 audit events.
 
 ---
 
@@ -130,7 +157,7 @@ All schema files (`database/schema.sql`, `supabase/schema.sql`, and `supabase/mi
 2. **Supabase CLI migrations:** Use [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) with `supabase db push`.
 3. **Optional sample seed:** Run [`database/seed.sql`](database/seed.sql) (identical to [`supabase/seed.sql`](supabase/seed.sql)) after creating your first account if you want sample proposals inside a non-demo workspace.
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full RLS matrix, scope-lock trigger architecture, and Mermaid signing sequence diagram.
+See [`docs/DATABASE.md`](docs/DATABASE.md) for the complete table, RLS, grant, RPC, trigger, and foreign-key index reference, and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the system design and Mermaid signing sequence diagram.
 
 ---
 
@@ -169,7 +196,7 @@ npm run check:schema   # Verify byte-for-byte parity of supabase/ and database/ 
 npm run check:hygiene  # Verify zero forbidden artifacts or credentials in tracked files
 npm run typecheck      # Next.js typegen + TypeScript strict check (tsc --noEmit)
 npm run lint           # ESLint (eslint-config-next)
-npm test               # Vitest unit & mocked integration suite (16 files, 88 tests)
+npm test               # Vitest unit & mocked integration suite (19 files, 97 tests)
 npm run test:e2e       # Playwright Chromium E2E & zero-CSP-violation suite against `next start`
 npm run build          # Production Next.js 16 build
 npm run package:zip    # Build & verify reproducible ScopeDesk-v<version>.zip + SHA-256 checksum
@@ -211,5 +238,6 @@ ScopeDesk is distributed under a **Commercial Single-Buyer License**:
 - [`HowToSetup.md`](HowToSetup.md) — Complete installation guide for VPS, Docker, and Vercel, env reference, security model, and reviewer demo walkthrough
 - [`AGENTS.md`](AGENTS.md) — Architecture, folder layout, database design, auth/authorization rules, coding conventions, and workflow reference for developers and AI agents
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — System design, RLS matrix, scope-lock triggers, and Mermaid signing sequence diagram
-- [`CHANGELOG.md`](CHANGELOG.md) — Release history from `v1.0.0` through `v1.6.0`
-- [`SECURITY.md`](SECURITY.md) — Security architecture and vulnerability reporting policy
+- [`docs/DATABASE.md`](docs/DATABASE.md) — Full table reference, RLS policies, column grants, `SECURITY DEFINER` RPCs, triggers, and foreign-key index coverage
+- [`CHANGELOG.md`](CHANGELOG.md) — Release history from `v1.0.0` through `v1.6.1`
+- [`SECURITY.md`](SECURITY.md) — Security model at a glance, built-in controls, dependency audit log, and vulnerability reporting policy

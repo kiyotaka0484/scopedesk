@@ -11,6 +11,7 @@ import {
   provisionDemoLogin,
 } from "@/lib/demo/session";
 import { getAppUrl, isDemoEnabled, isSupabaseConfigured } from "@/lib/env";
+import { readFormString } from "@/lib/form-data";
 import { pluralize } from "@/lib/format";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -35,21 +36,17 @@ export type AuthFormState = {
 const NOT_CONFIGURED =
   "Authentication is not configured on this deployment yet. Please contact the workspace administrator.";
 
-function str(formData: FormData, key: string) {
-  const value = formData.get(key);
-  return typeof value === "string" ? value : "";
-}
-
+// AUTH: public by design (credential sign-in); Zod-validated email/password verified by Supabase Auth
 export async function signInAction(
   _prev: AuthFormState,
   formData: FormData,
 ): Promise<AuthFormState> {
   if (!isSupabaseConfigured()) return { error: NOT_CONFIGURED };
 
-  const values = { email: str(formData, "email") };
+  const values = { email: readFormString(formData, "email") };
   const parsed = signInSchema.safeParse({
-    email: str(formData, "email"),
-    password: str(formData, "password"),
+    email: readFormString(formData, "email"),
+    password: readFormString(formData, "password"),
   });
   if (!parsed.success) return { fieldErrors: fieldErrorsFrom(parsed.error), values };
 
@@ -65,31 +62,32 @@ export async function signInAction(
     };
   }
 
-  redirect(safeRedirectPath(str(formData, "next")));
+  redirect(safeRedirectPath(readFormString(formData, "next")));
 }
 
+// AUTH: public by design (account registration); Zod + Terms consent + Supabase Auth email confirmation
 export async function signUpAction(
   _prev: AuthFormState,
   formData: FormData,
 ): Promise<AuthFormState> {
   if (!isSupabaseConfigured()) return { error: NOT_CONFIGURED };
 
-  const acceptTermsRaw = str(formData, "acceptTerms");
+  const acceptTermsRaw = readFormString(formData, "acceptTerms");
   const acceptTerms = acceptTermsRaw === "true" || acceptTermsRaw === "on";
-  const selectedPlan = str(formData, "plan") === "pro" ? "pro" : undefined;
-  const selectedCycle = str(formData, "cycle") === "annual" ? "annual" : undefined;
+  const selectedPlan = readFormString(formData, "plan") === "pro" ? "pro" : undefined;
+  const selectedCycle = readFormString(formData, "cycle") === "annual" ? "annual" : undefined;
 
   const values = {
-    fullName: str(formData, "fullName"),
-    agencyName: str(formData, "agencyName"),
-    email: str(formData, "email"),
+    fullName: readFormString(formData, "fullName"),
+    agencyName: readFormString(formData, "agencyName"),
+    email: readFormString(formData, "email"),
     acceptTerms: acceptTerms ? "true" : "false",
   };
   const parsed = signUpSchema.safeParse({
     fullName: values.fullName,
     agencyName: values.agencyName,
     email: values.email,
-    password: str(formData, "password"),
+    password: readFormString(formData, "password"),
     acceptTerms,
   });
   if (!parsed.success) return { fieldErrors: fieldErrorsFrom(parsed.error), values };
@@ -133,13 +131,14 @@ export async function signUpAction(
   };
 }
 
+// AUTH: public by design (password recovery request); per-IP rate limit (5/15m) + non-enumerating response
 export async function forgotPasswordAction(
   _prev: AuthFormState,
   formData: FormData,
 ): Promise<AuthFormState> {
   if (!isSupabaseConfigured()) return { error: NOT_CONFIGURED };
 
-  const rawEmail = str(formData, "email");
+  const rawEmail = readFormString(formData, "email");
   const parsed = forgotPasswordSchema.safeParse({ email: rawEmail });
   if (!parsed.success) {
     return {
@@ -179,6 +178,7 @@ export async function forgotPasswordAction(
   };
 }
 
+// AUTH: signed-in recovery session via supabase.auth.getUser() (established by /auth/callback)
 export async function resetPasswordAction(
   _prev: AuthFormState,
   formData: FormData,
@@ -186,8 +186,8 @@ export async function resetPasswordAction(
   if (!isSupabaseConfigured()) return { error: NOT_CONFIGURED };
 
   const parsed = resetPasswordSchema.safeParse({
-    password: str(formData, "password"),
-    confirmPassword: str(formData, "confirmPassword"),
+    password: readFormString(formData, "password"),
+    confirmPassword: readFormString(formData, "confirmPassword"),
   });
   if (!parsed.success) {
     return { fieldErrors: fieldErrorsFrom(parsed.error) };
@@ -223,10 +223,13 @@ export async function resetPasswordAction(
   };
 }
 
+// AUTH: public by design when ENABLE_DEMO_LOGIN=true; per-IP rate limit (5/hr) + 200 live demo sandbox cap
 export async function demoSignInAction(): Promise<AuthFormState> {
   if (!isSupabaseConfigured()) return { error: NOT_CONFIGURED };
   if (!isDemoEnabled()) return { error: "The demo account is disabled on this deployment." };
 
+  // Service role needed: provisions a fresh passwordless temporary demo user (is_demo = true)
+  // and seeds its isolated workspace before any end-user session exists.
   const admin = createAdminClient();
   if (!admin) {
     return {

@@ -74,6 +74,8 @@ export async function recordDashboardAuditEvent(
 ): Promise<void> {
   try {
     const reqHeaders = await headers();
+    // Service role needed: audit_events revokes INSERT from authenticated users so audit history cannot be forged;
+    // callers must verify project ownership via requireOwnedProject() before invoking this helper.
     const admin = createAdminClient();
     if (!admin) return;
     await recordAuditEvent(admin, {

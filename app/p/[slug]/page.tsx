@@ -16,7 +16,7 @@ import { publicSlugSchema } from "@/lib/validations";
 import type { PublicProject } from "@/types/portal";
 
 export const metadata: Metadata = {
-  title: "Client Proposal & Approval Portal",
+  title: "Client Proposal and Approval Portal",
   robots: {
     index: false,
     follow: false,
@@ -44,6 +44,7 @@ async function PortalContent({ params }: { params: Promise<{ slug: string }> }) 
   const publicData = data as unknown as PublicProject;
 
   after(async () => {
+    // Service role needed: audit_events revokes INSERT from anon/authenticated; writes one daily viewed event for this slug-resolved project.
     const admin = createAdminClient();
     if (!admin) return;
     await recordDailyViewedEvent(admin, {

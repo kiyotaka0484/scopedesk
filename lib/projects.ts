@@ -83,7 +83,11 @@ export function paidAmount(milestones: Pick<Milestone, "amount" | "status">[]) {
   );
 }
 
-/** Builds a readable, unguessable public slug, e.g. "brand-refresh-k3j9x2mq". */
+/**
+ * Builds a readable, unguessable capability slug with a 128-bit
+ * cryptographically random base36 suffix (16 random bytes converted via BigInt
+ * with zero modulo bias), e.g. "brand-refresh-0a1b2c...".
+ */
 export function generatePublicSlug(title: string) {
   const base = title
     .toLowerCase()
@@ -92,8 +96,13 @@ export function generatePublicSlug(title: string) {
     .replace(/^-+|-+$/g, "")
     .slice(0, 40)
     .replace(/-+$/g, "");
-  const bytes = new Uint8Array(10);
+  const bytes = new Uint8Array(16); // 128 bits of CSPRNG entropy
   crypto.getRandomValues(bytes);
-  const suffix = Array.from(bytes, (b) => (b % 36).toString(36)).join("");
+  let value = BigInt(0);
+  for (const byte of bytes) {
+    value = (value << BigInt(8)) | BigInt(byte);
+  }
+  // 36^25 > 2^128: fixed-width 25-char base36 encodes all 128 bits bijectively without modulo bias.
+  const suffix = value.toString(36).padStart(25, "0");
   return base ? `${base}-${suffix}` : `proposal-${suffix}`;
 }

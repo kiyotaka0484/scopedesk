@@ -57,6 +57,7 @@ export const REQUIRED_ARCHIVE_FILES = [
   "LICENSE-NOTE.md",
   "SECURITY.md",
   ".env.example",
+  ".nvmrc",
   "package.json",
   "package-lock.json",
   "Dockerfile",
@@ -72,6 +73,7 @@ export const REQUIRED_ARCHIVE_FILES = [
   "supabase/migrations/0001_init.sql",
   "supabase/seed.sql",
   "docs/ARCHITECTURE.md",
+  "docs/DATABASE.md",
   "app/page.tsx",
   "app/dashboard/actions.ts",
 ];

@@ -1,3 +1,4 @@
+// AUTH: public by design (support contact form); per-IP rate limit (5/10m) + Zod + write-only service-role storage
 import { after, NextResponse, type NextRequest } from "next/server";
 
 import { hashIpAddress } from "@/lib/audit-helpers";
@@ -46,6 +47,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Service role needed: contact_messages revokes all anon/authenticated grants so visitors cannot read other submissions.
   const admin = createAdminClient();
   if (!admin) {
     return NextResponse.json(
@@ -58,6 +60,7 @@ export async function POST(request: NextRequest) {
   }
 
   const { name, email, subject, message } = parsed.data;
+  // Service role needed: inserts a single Zod-validated support message into RLS-protected contact_messages.
   const { data: inserted, error: insertError } = await admin
     .from("contact_messages")
     .insert({

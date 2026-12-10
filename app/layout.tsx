@@ -9,7 +9,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   metadataBase: new URL(getAppUrl()),
   title: {
-    default: "ScopeDesk — Proposals, scope protection & client approvals",
+    default: "ScopeDesk — Proposals, scope protection and client approvals",
     template: "%s · ScopeDesk",
   },
   description:

@@ -28,6 +28,7 @@ export async function recordAuditEvent(
   const ipHash = input.ip ? hashIpAddress(input.ip, getAuditSalt()) : null;
   const userAgent = input.userAgent ? input.userAgent.slice(0, 512) : null;
 
+  // Service role needed: audit_events revokes INSERT from anon/authenticated so audit records remain tamper-evident.
   const { data, error } = await admin
     .from("audit_events")
     .insert({

@@ -8,7 +8,7 @@ import { isStripeConfigured, isSupabaseConfigured } from "@/lib/env";
 import { createClient, getCurrentProfile, getCurrentUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
-  title: "Billing & Plan",
+  title: "Billing and Plan",
 };
 
 type SearchParams = Promise<{
